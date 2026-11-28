@@ -1,4 +1,4 @@
-# Turbo Pist — Claude için proje kuralları
+# Nitro Şehir — Claude için proje kuralları
 
 Bu dosya her oturumun başında okunur. Kullanıcı (Mehmet) Türkçe konuşur, yazılımcı değildir; ona her zaman sade
 Türkçe ile, teknik jargon olmadan yaz. Kararları o verir; sen yapar, kanıtlar ve raporlarsın.

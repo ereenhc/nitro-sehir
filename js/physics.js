@@ -52,7 +52,10 @@ export class Car {
     }
     // automatic: S drives backwards in reverse; manual: R is a real gear, W drives and S brakes
     if(this.reversing && !this.manual){ const t=thr; thr=brk; brk=t; }
-    this.throttle=thr; this.brake=brk; this.hand=inp.hand?1:0;
+    this.throttle=thr; this.brake=brk;
+    this.kickT=Math.max(0,(this.kickT||0)-dt);
+    if(this.assists && this.drift && this.hand && !inp.hand && this.revHold && speed>5 && P.drive!=='fwd') this.kickT=0.35;
+    this.hand=inp.hand?1:0;
     // burnout: gas + brake together at low speed -> front brakes hold, rear wheels spin
     this.burnout = !P.ev && P.drive==='rwd' && !this.reversing && thr>0.5 && brk>0.5 && Math.abs(vLong)<9;
     // launch / rev hold: handbrake + gas at standstill -> clutch in, engine bounces off the limiter
@@ -61,17 +64,22 @@ export class Car {
     this.revHold = !P.ev && ((g0&&b0)||(g0&&h0));
     this.launch = this.revHold && !this.burnout;
     // steering: speed-sensitive lock, rate-limited (keyboard) or direct (analog)
-    const lock = 0.62/(1+speed*(this.assists?0.06:0.075));
+    const D = this.assists && this.drift;   // drift modu: yardımlar gevşek, kayma tutulabilir
+    const lock = 0.62/(1+speed*(D?0.045:this.assists?0.06:0.075));
     let target = inp.steer*lock;
-    if(this.assists && speed>5){   // keep the front tyres near peak grip instead of past it
+    if(D && speed>5){   // ön tekerler kendiliğinden kayışın yönüne döner (gerçek arabadaki gibi); klavyede daha güçlü
+      const vf=Math.atan2(vLat+this.yawRate*P.a, Math.max(Math.abs(vLong),1)); target+=Math.max(-0.5,Math.min(0.5,vf))*(inp.analog?0.35:0.65);
+      target=Math.max(-0.75,Math.min(0.75,target));
+    }
+    else if(this.assists && speed>5){   // keep the front tyres near peak grip instead of past it
       const thetaF=Math.atan2(vLat+this.yawRate*P.a, Math.max(Math.abs(vLong),1));
       const mg=0.15+0.14*Math.max(0,1-speed/22); target=Math.max(thetaF-mg,Math.min(thetaF+mg,target));
     }
     if(inp.analog) this.steer += (target-this.steer)*Math.min(1,dt*14);
     else { const back=(Math.abs(target)<Math.abs(this.steer)||Math.sign(target)!==Math.sign(this.steer));
       const rate=Math.max(0.6,lock*(back?7:4.5)); const d=target-this.steer; this.steer+=Math.sign(d)*Math.min(Math.abs(d),rate*dt); }
-    // damage pulls the steering a little
-    const delta=this.steer + this.damage*0.0004;
+    // (hasar artık direksiyonu çekmiyor — kullanıcı isteği)
+    const delta=this.steer;
 
     // ---- surfaces under each axle ----
     const fx=this.x+ca*P.a, fy=this.y+sa*P.a, rx=this.x-ca*P.b, ry=this.y-sa*P.b;
@@ -143,7 +151,7 @@ export class Car {
     const fs = P.drive==='fwd' ? 1 : P.drive==='awd' ? P.awdFront : 0;   // share of drive on the front axle
     const FdR = Fdrive*(1-fs), FdF = Fdrive*fs;
     let Fxr = FdR - Fbr*sgn;
-    const maxR = muR*Wr*(this.assists?0.8:1.0);
+    const maxR = muR*Wr*(this.assists&&!this.drift?0.8:1.0);
     const spin = Math.abs(FdR)>maxR && !this.hand;
     this.spinR = spin ? Math.min(1,(Math.abs(FdR)-maxR)/maxR) : 0;
     const lim=muR*Wr*(FdR*sgn<0||brk>0?LB:1); if(Math.abs(Fxr)>lim) Fxr=Math.sign(Fxr)*lim;
@@ -164,9 +172,11 @@ export class Car {
     let FyR=-muR*Wr*pac(slipR,P.Br)*LAT;
     // friction circle
     const uF=Math.min(1,Math.abs(Fxf)/(muF*Wf*LB)), uR=Math.min(1,Math.abs(Fxr)/(muR*Wr*(brk>0?LB:1)));
-    FyF*=Math.max(Math.sqrt(1-uF*uF),this.assists?0.35:0)*(lockF?0.3:1); FyR*=Math.max(Math.sqrt(1-uR*uR*0.92),this.assists?0.5:0);
+    FyF*=Math.max(Math.sqrt(1-uF*uF),this.assists?0.35:0)*(lockF?0.3:1); FyR*=Math.max(Math.sqrt(1-uR*uR*0.92),this.assists?(this.drift?0.22:0.5):0);
     if(this.hand) FyR*=0.38;
     if(spin||this.burnout) FyR*=(1-0.55*this.spinR);
+    if(this.kickT>0){ FyR*=0.45; this.spinR=Math.max(this.spinR,0.8); }   // debriyaj vuruşu
+    if(D && P.drive!=='fwd'){ const bb=Math.abs(Math.atan2(vLat,Math.max(Math.abs(vLong),1))); if(bb>0.12) FyR*=1-0.3*thr*Math.min(1,(bb-0.12)/0.25); }   // kayarken gaz arkayı daha çok kaydırır: açı gazla ayarlanır
     this.slipF=slipF; this.slipR=slipR;
 
     // ---- body frame force sum ----
@@ -191,7 +201,13 @@ export class Car {
     this.yawRate += torque/P.inertia*dt;
     // stability control (assists): pull yaw toward the driver's intent, not while handbraking
     if(this.hand) this.escFade=0; else this.escFade=Math.min(1,(this.escFade||0)+dt*0.8);
-    if(this.assists && speed>6){
+    if(this.assists && this.drift && speed>6){
+      const beta=Math.atan2(vLat,Math.max(Math.abs(vLong),1)), ab=Math.abs(beta);
+      if(ab>0.6){ const k=Math.min(1,dt*(ab>0.95?9:4)); this.yawRate+=(beta*1.2-this.yawRate)*k*0.5;   // çok açılınca açıyı geri topla
+        const vl=vLat*Math.min(1,dt*1.5*(ab-0.6)); this.vx+=sa*vl; this.vy-=ca*vl; }
+      if(Math.abs(this.yawRate)>3.2) this.yawRate*=Math.exp(-dt*6);   // yerinde fırıldak dönmesin
+    }
+    else if(this.assists && speed>6){
       let yawDes = vLong*delta/(L+0.0012*vLong*vLong); const yawMax=0.92*1.25*Math.min(muF,muR)*G*(1+down/(P.mass*G))/Math.max(speed,1); yawDes=Math.max(-yawMax,Math.min(yawMax,yawDes));
       const err=this.yawRate-yawDes, beta=Math.atan2(vLat,Math.max(Math.abs(vLong),1));
       const over = Math.sign(err)===Math.sign(this.yawRate) || Math.abs(beta)>0.08;   // only rein in too much rotation (or a slide), never add yaw the tyres can't give
@@ -211,7 +227,7 @@ export class Car {
     if(others) for(const o of others) this.collideCar(o);
     // one damage event per crash (cooldown), scaled by impact speed: walls, buildings and other cars
     this.hitCool=Math.max(0,(this.hitCool||0)-dt);
-    if(this.hitV>3.5 && this.hitCool<=0){ this.damage=Math.min(100,this.damage+Math.pow(this.hitV-3.5,1.3)*0.9); this.hitCool=0.4; }
+    if(this.hitV>3.5 && this.hitCool<=0 && !this.world?.noDamage){ this.damage=Math.min(100,this.damage+Math.pow(this.hitV-3.5,1.3)*0.9); this.hitCool=0.4; }
 
     // ---- bookkeeping ----
     const c2=Math.cos(this.a), s2=Math.sin(this.a);

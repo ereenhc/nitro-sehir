@@ -74,3 +74,52 @@ Her araçta: 3.a gerçek motor/vites/tork değerleri · 3.b motor sesi profili �
 | 16.20 | F (tamircide) | tamir | hasar 0 |
 | 16.21 | G (yakıt bitince) | çekici | araç taşındı, ₺100 ödendi |
 | 16.22 | — | konsol hatası yok | 0 |
+
+## 17. Garaj (yükseltmeler) — 2026-11-25
+| No | Özellik | Beklenen |
+|---|---|---|
+| 17.1 | Menüde "🔧 Garaj · Yükseltmeler" düğmesi | garaj paneli açılır, menü gizlenir; "Menüye Dön" ve ESC geri döner |
+| 17.2 | Motor 1–3 (₺3.000/6.000/10.000) | tork her seviyede +%6 |
+| 17.3 | Şanzıman 1–3 (₺2.500/5.000/8.000) | vites geçiş süresi ×0,75/0,55/0,40, son oran +%2/seviye |
+| 17.4 | Drift kiti 1–3 (₺2.000/4.000/6.000), Açık/Kapalı | arka tutuş ×0,93/0,86/0,79 (kapalıyken yalın); motosiklette yok |
+| 17.5 | Yalnız şehirde etkili | pistte (tek/çok oyunculu) araç yalın değerlerle |
+| 17.6 | Kayıt | `tp8_save.upg[araç]={m,s,d,on}`, eski kayıtta yok → yükseltmesiz |
+| 17.7 | Para yetmezse | düğme pasif, "paran yetmiyor" |
+| 17.8 | Duraklatma menüsünde "🔧 Garaj" (yalnız şehirde serbest sürüşte) | garaj açılır; ESC / "Menüye Dön" duraklatma menüsüne döner, oyun devam etmez |
+| 17.9 | Garajda her yükseltmenin etkisi | "Şu an: +%12 güç → sonraki: +%18 güç" |
+| 17.10 | Canlı drift sayacı (şehir) | kayarken üst ortada süre + kazanılan ₺; 4 sn sonra yeşil "×1,5"; bitince gizlenir, para eskisi gibi bildirimle eklenir |
+
+Not: `npm run dev` artık http://localhost:5173/ adresinde açılır (eskiden /turbo-pist/). Canlı derleme yolu değişmedi (/turbo-pist/).
+
+## 18. Drift modu (Yardımlar: Açık / Drift / Kapalı) — 2026-11-27
+| No | Özellik | Beklenen |
+|---|---|---|
+| 18.1 | Menüde Yardımlar → Drift | `tp3_assists='2'`; ABS açık, çekiş kontrolü kapalı, denge kontrolü yalnız ~35° üstü kaymada |
+| 18.2 | Kendiliğinden karşı direksiyon | kayarken ön tekerler kayış yönüne döner (klavyede güçlü, analogda hafif) |
+| 18.3 | Gazla açı | kayarken gaz arka yan tutuşu azaltır (önden çekişte yok) |
+| 18.4 | Debriyaj vuruşu | gaz + el freni → el frenini bırak: 0,35 sn arka kayar (önden çekişte yok) |
+| 18.5 | Açık / Kapalı | eski sürümle birebir aynı sürüş (7 araç × 5 senaryo × 2 mod, iz aynı) |
+| 18.6 | Motosiklet | Drift seçiliyken "Açık" gibi davranır |
+| 18.7 | Eski sürüm | '2' değerini "Açık" okur |
+
+## 19. Yükseltme v2 + rekorlar — 2026-11-27
+| No | Özellik | Beklenen |
+|---|---|---|
+| 19.1 | Motor 1–3 (`js/upgrades.js`) | +%6 tork/seviye, devir tavanı +%4/seviye (tork eğrisi aynı şekil), vmax +%6/seviye → 3. seviye son hız +30–35 km/s |
+| 19.2 | Şanzıman 1–3 | benzinli: en üste +1 vites/seviye (gN×0,9^k), geçiş ×0,75/0,55/0,40; elektrikli: son oran +%3, devir +%3/seviye |
+| 19.3 | Hiçbir yükseltme kötüleştirmez | 7 araç: 0-100 ve son hız yalından kötü değil (node simülasyonu) |
+| 19.4 | Drift rekoru | `SAVE.rek.drift`; rekor kırılınca bildirimde "🏆 Yeni rekor!"; sayaçta "Rekor ₺X" |
+| 19.5 | Hız rekoru | `SAVE.rek.hiz[araç]` km/s (şehirde) |
+| 19.6 | Garaj karnesi | toplam yol · bu aracın en yüksek hızı · en iyi drift |
+
+## 20. Nitro Otobanı + trafik ayarı — 2026-11-27
+| No | Özellik | Beklenen |
+|---|---|---|
+| 20.1 | Nitro Otobanı (`regions.js` STR) | y=2000, x −100…2400 dümdüz 2,5 km, 2×3 şerit, orta bariyer, iki ucunda r=36 m dönüş alanı; güney otoyolundan x=300 bağlantı yolu |
+| 20.2 | Yol adı / harita / ilgi noktası | "Nitro Otobanı · Otoban · dümdüz 2,5 km"; büyük harita + listede |
+| 20.3 | Tam gaz uçtan uca | duvara çarpma yok (Ferrari 458: 311 km/s) |
+| 20.4 | Otoban trafiği (`StraightTraffic`) | şerit başına kapalı döngü, uçta döner; 20 sn'de yol dışına çıkan yok; 90–100 km/s |
+| 20.5 | Trafik: Yok/Az/Normal/Yoğun (`tp9_trafik` 0–3, varsayılan 2) | toplam açık araç 0 / 52 / 98 / 158; menü + duraklatma |
+| 20.6 | Normal = eskisi | şehir 50 + otoyol 30 aynı (ortak rastgele dizi korunur); yeni araçlar `all()` listesinin sonunda |
+| 20.7 | Açılan araç oyuncunun üstünde belirmez | oyuncuya < 35 m ise bekler |
+| 20.8 | Çok oyunculu | trafiği oda kurucusu belirler; kapalı araçlar (−30000) misafirde görünmez; eski sürüm misafir onları dünya dışında çizer |

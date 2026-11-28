@@ -1,4 +1,4 @@
-// Turbo Pist service worker (şablon). vite.config.js derlemede sürümü ve dosya listesini doldurur.
+// Nitro Şehir service worker (şablon). vite.config.js derlemede sürümü ve dosya listesini doldurur.
 //
 // Kapsam ve önbellek adları: önizleme (/turbo-pist-onizleme/) ve canlı (/turbo-pist/) aynı alan adında;
 // CacheStorage alan adı başına ortaktır. Bu yüzden her önbellek adı kapsamın yoluyla başlar

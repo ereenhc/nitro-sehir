@@ -75,8 +75,8 @@ export function makeTextures(){
   return {asphalt,kerb,gravel,grass,wall,checker};
 }
 
-function gantryTex(){ return canvasTex(512,48,(g,w,h)=>{ g.fillStyle='#111'; g.fillRect(0,0,w,h); g.fillStyle='#d8262f'; g.fillRect(0,0,w,4); g.fillRect(0,h-4,w,4); g.fillStyle='#fff'; g.font='bold 28px Inter,sans-serif'; g.textAlign='center'; g.fillText('TURBO PİST  ·  START / FINISH',w/2,34); },false); }
-function adTex(){ return canvasTex(1024,32,(g,w,h)=>{ const ads=[['TURBO','#d8262f','#fff'],['PİST 3D','#111','#ffd400'],['YAĞ','#1f6fe0','#fff'],['LASTİK','#ffd400','#111'],['HIZ','#20b956','#fff'],['NİTRO','#8e44ef','#fff']];
+function gantryTex(){ return canvasTex(512,48,(g,w,h)=>{ g.fillStyle='#111'; g.fillRect(0,0,w,h); g.fillStyle='#d8262f'; g.fillRect(0,0,w,4); g.fillRect(0,h-4,w,4); g.fillStyle='#fff'; g.font='bold 28px Inter,sans-serif'; g.textAlign='center'; g.fillText('NİTRO ŞEHİR · START / FINISH',w/2,34); },false); }
+function adTex(){ return canvasTex(1024,32,(g,w,h)=>{ const ads=[['NİTRO','#d8262f','#fff'],['ŞEHİR','#111','#ffd400'],['YAĞ','#1f6fe0','#fff'],['LASTİK','#ffd400','#111'],['HIZ','#20b956','#fff'],['TURBO','#8e44ef','#fff']];
   for(let i=0;i<8;i++){ const [t,b,f]=ads[i%ads.length]; g.fillStyle=b; g.fillRect(i*128,0,128,h); g.fillStyle=f; g.font='bold 22px Inter,sans-serif'; g.textAlign='center'; g.fillText(t,i*128+64,24); } },false); }
 function garageTex(){ return canvasTex(1024,64,(g,w,h)=>{ g.fillStyle='#e9e9e7'; g.fillRect(0,0,w,h); for(let i=0;i<12;i++){ const x=i*w/12+6, ww=w/12-12; g.fillStyle='#2a2d33'; g.fillRect(x,8,ww,h-8);
   for(let y=10;y<h;y+=5){ g.fillStyle='rgba(255,255,255,.07)'; g.fillRect(x,y,ww,1); } g.fillStyle='#d8262f'; g.fillRect(x,2,ww,5); g.fillStyle='#fff'; g.font='bold 9px Inter,sans-serif'; g.fillText(String(i+1),x+ww/2-3,7); } },false); }
@@ -141,7 +141,7 @@ export function buildTrack(scene,quality){
   const roofMat=new THREE.MeshStandardMaterial({color:0xd6dce3,roughness:.45,metalness:.5,side:THREE.DoubleSide});
   const steel=new THREE.MeshStandardMaterial({color:0x5d636b,roughness:.5,metalness:.7});
   const sideWallMat=new THREE.MeshStandardMaterial({roughness:.8,map:canvasTex(512,256,(g,w,h)=>{ g.fillStyle='#8d9299'; g.fillRect(0,0,w,h); g.strokeStyle='rgba(0,0,0,.18)'; g.lineWidth=2; for(let x=0;x<w;x+=64){ g.beginPath(); g.moveTo(x,0); g.lineTo(x,h); g.stroke(); } for(let y=0;y<h;y+=64){ g.beginPath(); g.moveTo(0,y); g.lineTo(w,y); g.stroke(); }
-    g.fillStyle='#d8262f'; g.fillRect(40,70,w-80,110); g.fillStyle='#fff'; g.font='bold 54px Inter,sans-serif'; g.textAlign='center'; g.fillText('TURBO PİST',w/2,145); g.fillStyle='#111'; g.fillRect(0,h-18,w,18); },false)});
+    g.fillStyle='#d8262f'; g.fillRect(40,70,w-80,110); g.fillStyle='#fff'; g.font='bold 54px Inter,sans-serif'; g.textAlign='center'; g.fillText('NİTRO ŞEHİR',w/2,145); g.fillStyle='#111'; g.fillRect(0,h-18,w,18); },false)});
   const crowdCount=quality==='low'?0:quality==='med'?700:1100;
   const crowd=crowdCount?new THREE.InstancedMesh(spectatorGeo(),new THREE.MeshStandardMaterial({roughness:.85,vertexColors:true}),crowdCount):null; let ci=0;
   const dummy=new THREE.Object3D(), col=new THREE.Color();
@@ -210,6 +210,7 @@ export function drawMinimapTrack(g,s){ g.beginPath(); g.moveTo(TP[0].x*s,TP[0].y
 
 // world interface used by the physics
 export const trackWorld = {
+  noDamage: true,   // pistte araç hasar almaz
   surface(x,y,car){ const q=query(x,y,car.hint); car.hint=q.i; car.lat=q.lat; return surfaceAt(q.lat); },
   collide(car){
     for(const c of car.corners()){

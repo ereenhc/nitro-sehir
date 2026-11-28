@@ -1,4 +1,4 @@
-// Turbo Pist derleme ayarı.
+// Nitro Şehir derleme ayarı.
 // - JS (three, peerjs dahil) paketlenir, dosya adlarına içerik özeti (hash) eklenir.
 // - Modeller, dokular, HDR'ler kodda new URL(..., import.meta.url) ile gösterilir; Vite onları hash'li adla dist/app/ altına çıkarır.
 // - İkonlar ve manifest olduğu gibi kopyalanır (adları sabit kalmalı).
@@ -103,8 +103,10 @@ function onYukleme() {
   };
 }
 
-export default defineConfig({
-  base: '/turbo-pist/',
+// Canlı adres GitHub deposunun adını taşır (.../turbo-pist/), o yüzden derlemede kalır.
+// Bilgisayarda çalıştırırken (npm run dev) oyun doğrudan http://localhost:5173/ adresinde açılır.
+export default defineConfig(({ command }) => ({
+  base: command === 'serve' ? '/' : '/turbo-pist/',
   // acil kapatma derlemesi service worker'ı yeniden kaydetmesin (yoksa kapat → kaydet → kapat döngüsü)
   define: { 'import.meta.env.VITE_SW_KAPALI': JSON.stringify(process.env.ACIL_SW_KAPAT === '1' ? '1' : '') },
   publicDir: false,
@@ -126,4 +128,4 @@ export default defineConfig({
       output: { manualChunks: id => id.includes('node_modules/three/') ? 'three' : id.includes('node_modules/peerjs') ? 'peerjs' : undefined },
     },
   },
-});
+}));

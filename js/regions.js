@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SIZE, CAR_COLORS } from './city.js';
-import { wreckCheck, wreckStep } from './traffic.js';
+import { wreckCheck, wreckStep, parkCar, setOn, tryOn } from './traffic.js';
 
 export const WORLD_MIN = -1400, WORLD_MAX = 2500;
 const RING = { x0: -150, y0: -150, x1: SIZE + 150, y1: SIZE + 150, R: 140 };
@@ -88,6 +88,11 @@ const mtnPts = resample(catmull(mtnCtrl, 30), 3, false); const mtnF = frames(mtn
 // drift park + car park
 const PAD = { x0: 1205, y0: 860, x1: 1470, y1: 1105 };
 const padLink = { name: 'Drift Park Yolu', a: [RING.x1 + HW_HALF - 1, 980], b: [PAD.x0 + 1, 980], half: 7 };
+// Nitro Otobanı: güney otoyolundan bir bağlantı yoluyla inilen, doğu-batı uzanan dümdüz 2,5 km otoban; iki ucunda dönüş alanı
+const STR = { y: 2000, x0: -100, x1: 2400, R: 36 };   // R: uçlardaki dönüş alanının yarıçapı
+const strF = frames(resample([[STR.x0, STR.y], [STR.x1, STR.y]], 4, false), false);
+const strLink = { name: 'Nitro Otobanı Bağlantısı', a: [300, RING.y1 + HW_HALF - 1], b: [300, STR.y - HW_HALF + 1], half: LINK_HALF };
+const inStrEnd = (x, y, r = STR.R) => Math.hypot(x - STR.x0, y - STR.y) < r || Math.hypot(x - STR.x1, y - STR.y) < r;
 
 // ---------------- natural terrain (mountain) ----------------
 function hash2(x, y) { const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return v - Math.floor(v); }
@@ -141,12 +146,16 @@ export function regionSurface(x, y) {
   for (const L of links) if (distSeg(x, y, L.a[0], L.a[1], L.b[0], L.b[1]) < LINK_HALF) return 0;
   if (distSeg(x, y, padLink.a[0], padLink.a[1], padLink.b[0], padLink.b[1]) < padLink.half) return 0;
   if (x > PAD.x0 && x < PAD.x1 && y > PAD.y0 && y < PAD.y1) return 0;
+  if ((Math.abs(y - STR.y) < HW_HALF && x > STR.x0 && x < STR.x1) || inStrEnd(x, y)) return 0;
+  if (distSeg(x, y, strLink.a[0], strLink.a[1], strLink.b[0], strLink.b[1]) < strLink.half) return 0;
   if (x > 1170) { if (Math.hypot(x - SUMMIT.x, y - SUMMIT.y) < SUMMIT.r) return 0; const n = nearestMtn(x, y, 1); if (n && n.d < MTN_HALF) return 0; }
   return 4;
 }
 export function regionName(x, y) {
   const r = ringInfo(x, y); if (r.d < HW_HALF + 4) return r.leg === 'w' ? { name: 'Sahil Yolu', area: 'Sahil' } : { name: { n: 'O-1 Kuzey Otoyolu', e: 'O-1 Doğu Otoyolu', s: 'O-1 Güney Otoyolu' }[r.leg], area: 'Otoyol' };
   for (const L of links) if (distSeg(x, y, L.a[0], L.a[1], L.b[0], L.b[1]) < LINK_HALF + 3) return { name: L.name, area: 'Şehir Çıkışı' };
+  if ((Math.abs(y - STR.y) < HW_HALF + 4 && x > STR.x0 && x < STR.x1) || inStrEnd(x, y, STR.R + 4)) return { name: 'Nitro Otobanı', area: 'Otoban · dümdüz 2,5 km' };
+  if (distSeg(x, y, strLink.a[0], strLink.a[1], strLink.b[0], strLink.b[1]) < strLink.half + 3) return { name: strLink.name, area: 'Otoyol Bağlantısı' };
   if ((x > PAD.x0 - 5 && x < PAD.x1 && y > PAD.y0 && y < PAD.y1) || distSeg(x, y, padLink.a[0], padLink.a[1], padLink.b[0], padLink.b[1]) < 9) return { name: 'TP Drift Park & Otopark', area: 'Drift Alanı' };
   if (x > 1170) { if (Math.hypot(x - SUMMIT.x, y - SUMMIT.y) < SUMMIT.r + 8) return { name: 'Zirve Seyir Terası', area: 'Dağ Yolu · ' + Math.round(MTN_TOP) + ' m' }; const n = nearestMtn(x, y, 1); if (n && n.d < 14) return { name: 'Kartal Tepe Dağ Yolu', area: 'Dağ Yolu · ' + Math.round(n.h) + ' m' }; return { name: 'Kartal Tepe', area: 'Dağlık Alan' }; }
   if (x < RING.x0 - HW_HALF) return { name: 'Altın Kum Plajı', area: 'Sahil' };
@@ -181,9 +190,17 @@ export class HighwayTraffic {
     for (let dir = 0; dir < 2; dir++) for (let lane = 0; lane < 3; lane++) for (let k = 0; k < perLane; k++) {
       const kind = ['sedan', 'sedan', 'suv', 'hatch', 'van', 'sedan'][(k + lane * 2 + dir) % 6], color = CAR_COLORS[(k * 5 + lane * 3 + dir * 7) % CAR_COLORS.length];
       const v0 = [23, 28, 34][lane] + (k % 3) * 1.2;
-      this.cars.push({ dir, lane, s: (k + lane * 0.33 + dir * 0.17) / perLane * this.L, v: v0, v0, kind, len: fleet.shape(kind).L, id: fleet.add(kind, color), x: 0, y: 0, a: 0, vx: 0, vy: 0, brake: false, sig: 0, hw: true, tid: 1000 + this.cars.length }); }
+      this.cars.push({ dir, lane, k, s: (k + lane * 0.33 + dir * 0.17) / perLane * this.L, v: v0, v0, kind, len: fleet.shape(kind).L, id: fleet.add(kind, color), x: 0, y: 0, a: 0, vx: 0, vy: 0, brake: false, sig: 0, hw: true, tid: 1000 + this.cars.length }); }
     for (const c of this.cars) this.place(c);
   }
+  // "Yoğun" trafik için ek araçlar (listenin sonuna; normalde kapalı)
+  addExtra(perLane) { const L = this.L;
+    for (let dir = 0; dir < 2; dir++) for (let lane = 0; lane < 3; lane++) for (let k = 0; k < perLane; k++) {
+      const kind = ['hatch', 'suv', 'sedan', 'van', 'sedan'][(k + lane + dir) % 5], color = CAR_COLORS[(k * 3 + lane * 5 + dir * 11 + 4) % CAR_COLORS.length], v0 = [23, 28, 34][lane] + (k % 2) * 1.5;
+      const c = { dir, lane, k, extra: true, s: (k + 0.5 + lane * 0.33 + dir * 0.17) / perLane * L, v: v0, v0, kind, len: this.fleet.shape(kind).L, id: this.fleet.add(kind, color), x: 0, y: 0, a: 0, vx: 0, vy: 0, brake: false, sig: 0, hw: true, tid: 1500 + this.cars.length };
+      parkCar(c); this.cars.push(c); } }
+  // yoğunluk: 0 yok · 1 az · 2 normal (eskisi gibi) · 3 yoğun
+  setLevel(lv) { for (const c of this.cars) { const on = lv >= 3 || (!c.extra && (lv === 2 || (lv === 1 && c.k % 2 === 0))); setOn(c, on); } }
   frameAt(s) { const L = this.L; s = ((s % L) + L) % L; let lo = 0, hi = ringF.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (ringF[m].s <= s) lo = m; else hi = m - 1; }
     const a = ringF[lo], b = ringF[(lo + 1) % ringF.length], segL = (b.s > a.s ? b.s : L) - a.s, t = Math.min(1, (s - a.s) / (segL || 1));
     return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, tx: a.tx + (b.tx - a.tx) * t, ty: a.ty + (b.ty - a.ty) * t, nx: a.nx + (b.nx - a.nx) * t, ny: a.ny + (b.ny - a.ny) * t }; }
@@ -192,14 +209,55 @@ export class HighwayTraffic {
   step(dt, players) {
     const L = this.L;
     for (const c of this.cars) {
+      if (c.off) { if (c.wantOn) tryOn(c, () => this.place(c), players); continue; }
       if (wreckCheck(c)) { this.place(c); wreckStep(c, dt); continue; }
       let gap = 1e9, vl = 0;
-      for (const o of this.cars) { if (o === c || o.dir !== c.dir || o.lane !== c.lane) continue; let d = c.dir ? c.s - o.s : o.s - c.s; d = ((d % L) + L) % L; const g = d - (c.len + o.len) / 2; if (g < gap) { gap = g; vl = o.v; } }
+      for (const o of this.cars) { if (o === c || o.off || o.dir !== c.dir || o.lane !== c.lane) continue; let d = c.dir ? c.s - o.s : o.s - c.s; d = ((d % L) + L) % L; const g = d - (c.len + o.len) / 2; if (g < gap) { gap = g; vl = o.v; } }
       const ca = Math.cos(c.a), sa = Math.sin(c.a);
       for (const p of players) { const dx = p.x - c.x, dy = p.y - c.y, fwd = dx * ca + dy * sa; if (fwd <= 0 || fwd > 70) continue; if (Math.abs(-dx * sa + dy * ca) > 2.2) continue; const g = fwd - c.len / 2 - 2.3; if (g < gap) { gap = g; vl = Math.max(0, (p.vx || 0) * ca + (p.vy || 0) * sa); } }
       const a = 1.6, b = 3.5, s0 = 3, T = 1.3, ss = s0 + c.v * T + c.v * (c.v - vl) / (2 * Math.sqrt(a * b));
       let acc = a * (1 - Math.pow(c.v / c.v0, 4) - (gap < 1e8 ? Math.pow(ss / Math.max(gap, 0.1), 2) : 0)); acc = Math.max(-9, acc); c.brake = acc < -1.2;
       c.v = Math.max(0, c.v + acc * dt); c.s += (c.dir ? -1 : 1) * c.v * dt; c.s = ((c.s % L) + L) % L; this.place(c);
+    }
+  }
+}
+
+// Nitro Otobanı trafiği: her şerit için kapalı bir döngü (doğuya gider, uçtaki dönüş alanında döner, batıya gelir)
+export class StraightTraffic {
+  constructor(fleet, perLoop = 10) {
+    this.fleet = fleet; this.cars = []; this.loops = [];
+    for (let lane = 0; lane < 3; lane++) {
+      const off = HW.median + 0.6 + HW.lane * (lane + 0.5), Rt = 15 + lane * 5, y = STR.y, E = STR.x1, Wx = STR.x0, mid = (E + Wx) / 2;
+      const ctrl = [[mid, y + off], [E - 90, y + off], [E - 35, y + off + 1], [E - 4, y + Rt * 0.92], [E + Rt * 0.75, y + Rt * 0.55], [E + Rt * 0.75, y - Rt * 0.55], [E - 4, y - Rt * 0.92], [E - 35, y - off - 1], [E - 90, y - off],
+        [mid, y - off], [Wx + 90, y - off], [Wx + 35, y - off - 1], [Wx + 4, y - Rt * 0.92], [Wx - Rt * 0.75, y - Rt * 0.55], [Wx - Rt * 0.75, y + Rt * 0.55], [Wx + 4, y + Rt * 0.92], [Wx + 35, y + off + 1], [Wx + 90, y + off], [mid, y + off]];
+      const pts = resample(catmull(ctrl, 16), 3, true), F = frames(pts, true), n = F.length;
+      // virajda hız sınırı (eğrilikten) + öncesinde yumuşak frenleme payı
+      const cap = F.map((f, i) => { const g = F[(i + 2) % n], h = F[(i - 2 + n) % n]; let da = Math.atan2(g.ty, g.tx) - Math.atan2(h.ty, h.tx); da = Math.abs(Math.atan2(Math.sin(da), Math.cos(da))); const R = 12 / Math.max(da, 1e-4); return Math.min(60, Math.sqrt(3.2 * R)); });
+      for (let pass = 0; pass < 2; pass++) for (let i = n - 1; i >= 0; i--) { const j = (i + 1) % n, ds = 3; cap[i] = Math.min(cap[i], Math.sqrt(cap[j] * cap[j] + 2 * 2.5 * ds)); }
+      this.loops.push({ F, L: F.total, cap });
+      for (let k = 0; k < perLoop; k++) {
+        const kind = ['sedan', 'suv', 'hatch', 'sedan', 'van'][(k + lane) % 5], color = CAR_COLORS[(k * 7 + lane * 3 + 2) % CAR_COLORS.length], v0 = [25, 30, 36][lane] + (k % 3) * 1.3;
+        this.cars.push({ loop: lane, k, s: (k + lane * 0.37) / perLoop * F.total, v: v0, v0, kind, len: fleet.shape(kind).L, id: fleet.add(kind, color), x: 0, y: 0, a: 0, vx: 0, vy: 0, brake: false, sig: 0, hw: true, tid: 2000 + lane * 100 + k });
+      } }
+    for (const c of this.cars) this.place(c);
+  }
+  frameAt(c) { const P = this.loops[c.loop], F = P.F, L = P.L; let s = ((c.s % L) + L) % L; let lo = 0, hi = F.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (F[m].s <= s) lo = m; else hi = m - 1; }
+    const a = F[lo], b = F[(lo + 1) % F.length], segL = (b.s > a.s ? b.s : L) - a.s, t = Math.min(1, (s - a.s) / (segL || 1)); return { i: lo, x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, tx: a.tx + (b.tx - a.tx) * t, ty: a.ty + (b.ty - a.ty) * t }; }
+  place(c) { const f = this.frameAt(c); c.vx = f.x - c.x; c.vy = f.y - c.y; c.x = f.x; c.y = f.y; c.a = Math.atan2(f.ty, f.tx); c.fi = f.i; }
+  // yoğunluk: döngü başına açık araç sayısı (eşit aralıklı seçilir)
+  setLevel(lv) { const want = [0, 3, 6, 10][lv] ?? 6, order = [0, 5, 2, 7, 4, 9, 1, 6, 3, 8];
+    for (const c of this.cars) setOn(c, order.indexOf(c.k) < want); }
+  step(dt, players) {
+    for (const c of this.cars) {
+      if (c.off) { if (c.wantOn) tryOn(c, () => this.place(c), players); continue; }
+      if (wreckCheck(c)) { this.place(c); wreckStep(c, dt); continue; }
+      const P = this.loops[c.loop], L = P.L; let gap = 1e9, vl = 0;
+      for (const o of this.cars) { if (o === c || o.off || o.loop !== c.loop) continue; const d = (((o.s - c.s) % L) + L) % L, g = d - (c.len + o.len) / 2; if (g < gap) { gap = g; vl = o.v; } }
+      const ca = Math.cos(c.a), sa = Math.sin(c.a);
+      for (const p of players) { const dx = p.x - c.x, dy = p.y - c.y, fwd = dx * ca + dy * sa; if (fwd <= 0 || fwd > 70) continue; if (Math.abs(-dx * sa + dy * ca) > 2.2) continue; const g = fwd - c.len / 2 - 2.3; if (g < gap) { gap = g; vl = Math.max(0, (p.vx || 0) * ca + (p.vy || 0) * sa); } }
+      const v0 = Math.min(c.v0, P.cap[c.fi ?? 0]), a = 1.6, b = 3.5, s0 = 3, T = 1.3, ss = s0 + c.v * T + c.v * (c.v - vl) / (2 * Math.sqrt(a * b));
+      let acc = a * (1 - Math.pow(c.v / Math.max(v0, 0.1), 4) - (gap < 1e8 ? Math.pow(ss / Math.max(gap, 0.1), 2) : 0)); acc = Math.max(-9, acc); c.brake = acc < -1.2;
+      c.v = Math.max(0, c.v + acc * dt); c.s = ((c.s + c.v * dt) % L + L) % L; this.place(c);
     }
   }
 }
@@ -239,7 +297,7 @@ export function buildRegions(scene, quality, grassMat) {
   { const F = frames(resample([padLink.a, padLink.b], 4, false), false); group.add(mesh(ribbon(F, padLink.half, flat, true, false, 0.025, 12), roadM(r2Tex))); }
   // gaps in the barriers where roads join
   const near = (f, x, y, r) => Math.hypot(f.x - x, f.y - y) < r;
-  const joins = [...links.map(L => L.b), mtnCtrl[0], padLink.a];
+  const joins = [...links.map(L => L.b), mtnCtrl[0], padLink.a, strLink.a];
   const atJoin = r => f => joins.some(([x, y]) => near(f, x, y, r));
   // concrete median (Jersey barrier) with a gap at each junction for U-turns
   const jersey = [[-0.3, 0], [-0.22, 0.25], [-0.09, 0.82], [0.09, 0.82], [0.22, 0.25], [0.3, 0]];
@@ -255,6 +313,39 @@ export function buildRegions(scene, quality, grassMat) {
   const gapAt = (off, r) => f => joins.some(([x, y]) => Math.hypot(f.x + f.nx * off - x, f.y + f.ny * off - y) < r);
   guard(ringF, HW_HALF + 0.3, gapAt(HW_HALF + 0.3, 12), true, flat, 1);
   guard(ringF, -(HW_HALF + 0.3), gapAt(-(HW_HALF + 0.3), 12), true, flat, -1);
+  // ---- Nitro Otobanı ----
+  { group.add(mesh(ribbon(strF, HW_HALF, flat, true, false, 0.02, 12), roadM(hwTex)));
+    { const F = frames(resample([strLink.a, strLink.b], 4, false), false); group.add(mesh(ribbon(F, strLink.half, flat, true, false, 0.025, 12), roadM(r2Tex))); }
+    const endM = std({ map: padTex.clone(), roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1 }); endM.map.repeat.set(4, 4); endM.map.needsUpdate = true;
+    for (const x of [STR.x0, STR.x1]) group.add(mesh(new THREE.CircleGeometry(STR.R, 48).rotateX(-Math.PI / 2).translate(x, 0.015, STR.y), endM));
+    const sJoin = f => Math.abs(f.x - strLink.b[0]) < HW_HALF + 14, sEnd = f => f.x < STR.x0 + 50 || f.x > STR.x1 - 50;   // orta bariyerde kavşak ve uçlarda dönüş boşluğu
+    group.add(mesh(sweep(strF, jersey, 0, flat, false, f => sJoin(f) || sEnd(f)), concrete, true));
+    for (const o of [0, 0.25, -0.25]) wallsAlong(strF, o, f => sJoin(f) || sEnd(f), false);
+    guard(strF, -(HW_HALF + 0.3), f => Math.abs(f.x - strLink.b[0]) < strLink.half + 2 || f.x < STR.x0 + 32 || f.x > STR.x1 - 32, false, flat, -1);   // bağlantı tarafı (kuzey)
+    guard(strF, HW_HALF + 0.3, f => f.x < STR.x0 + 32 || f.x > STR.x1 - 32, false, flat, 1);
+    // dönüş alanlarının kenarında bariyer (yola açılan ağız boş)
+    for (const [cx, dir] of [[STR.x0, 1], [STR.x1, -1]]) { const ring = []; for (let k = 0; k <= 96; k++) { const a = k / 96 * Math.PI * 2; ring.push([cx + Math.cos(a) * (STR.R - 0.4), STR.y + Math.sin(a) * (STR.R - 0.4)]); }
+      const RF = frames(ring, false); guard(RF, 0, f => (f.x - cx) * dir > 0 && Math.abs(f.y - STR.y) < HW_HALF + 1, false, flat, 1); }
+    // lambalar (orta bariyer üstünde) ve km levhaları
+    const poleG = mergeGeometries([new THREE.CylinderGeometry(0.11, 0.16, 11, 8).translate(0, 5.5, 0), new THREE.BoxGeometry(0.12, 0.12, 4.4).translate(0, 10.9, 0)]);
+    const headG = mergeGeometries([new THREE.BoxGeometry(0.7, 0.16, 0.36).translate(0, 10.85, 2.3), new THREE.BoxGeometry(0.7, 0.16, 0.36).translate(0, 10.85, -2.3)]);
+    const spots = strF.filter((f, i) => i % 12 === 6 && !sJoin(f) && !sEnd(f)), N = spots.length;
+    const lm = std({ color: 0x333, emissive: 0xffd9a0, emissiveIntensity: 0.15 }); lm.userData.base = 0.15; lm.userData.night = 3.2; glow.push(lm);
+    const poles = new THREE.InstancedMesh(poleG, std({ color: 0x8d949b, roughness: 0.45, metalness: 0.7 }), N), heads = new THREE.InstancedMesh(headG, lm, N), PI = new THREE.InstancedMesh(poolGeo, poolMat(0xffd9a0, 0.42), N * 2);
+    const M4 = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), sc = new THREE.Vector3(18, 1, 18), pv = new THREE.Vector3();
+    spots.forEach((f, n) => { q.identity(); pv.set(f.x, 0.8, f.y); M4.compose(pv, q, one); poles.setMatrixAt(n, M4); heads.setMatrixAt(n, M4); for (const sg of [-1, 1]) { pv.set(f.x, 0.06, f.y + sg * 6); M4.compose(pv, q, sc); PI.setMatrixAt(n * 2 + (sg > 0 ? 1 : 0), M4); } });
+    PI.renderOrder = 3; group.add(poles, heads, PI);
+    if (!low) for (let km = 0.5; km < (STR.x1 - STR.x0) / 1000; km += 0.5) for (const dir of [1, -1]) {   // her 500 m'de km levhası, iki yönde
+      const d = dir > 0 ? km * 1000 : (STR.x1 - STR.x0) - km * 1000, x = STR.x0 + d, side = dir > 0 ? 1 : -1;
+      const p = signPanel([km.toLocaleString('tr-TR') + ' km'], '#0b6b3a', '#ffffff', 1.6, 0.8); p.position.set(x, 1.7, STR.y + side * (HW_HALF + 1.2)); p.rotation.y = dir > 0 ? -Math.PI / 2 : Math.PI / 2; group.add(p);
+      group.add(mesh(new THREE.BoxGeometry(0.08, 1.3, 0.08).translate(x, 0.65, STR.y + side * (HW_HALF + 1.2)), steel)); }
+    // giriş köprüsü (bağlantı yolunun ucunun doğusunda) ve bağlantı başında tabela
+    { const gr = new THREE.Group(), gm = std({ color: 0x9aa0a6, roughness: 0.5, metalness: 0.6 });
+      for (const o of [-1, 1]) gr.add(mesh(new THREE.BoxGeometry(0.35, 7.6, 0.35).translate(0, 3.8, o * (HW_HALF + 1)), gm)); gr.add(mesh(new THREE.BoxGeometry(0.5, 0.8, HW_HALF * 2 + 2.4).translate(0, 7.2, 0), gm));
+      [['NİTRO OTOBANI', 'Dümdüz 2,1 km · Dönüş alanı'], ['← ŞEHİR', 'Bağlantı yolu 100 m']].forEach((L, k) => { const p = signPanel(L, '#0b6b3a', '#ffffff', 9.5, 2.6); p.position.set(k ? 0.3 : -0.3, 5.6, (k ? -1 : 1) * (HW.median + 0.6 + HW.lane * 1.5)); p.rotation.y = k ? Math.PI / 2 : -Math.PI / 2; gr.add(p); });
+      gr.position.set(strLink.b[0] + 60, 0, STR.y); group.add(gr);
+      const s = signPanel(['NİTRO OTOBANI', 'Dümdüz 2,5 km'], '#111318', '#ffd32a', 9, 2.4); s.position.set(strLink.a[0] + LINK_HALF + 3, 4.2, RING.y1 + HW_HALF + 30); s.rotation.y = -Math.PI / 2; group.add(s);
+      for (const sg of [-1, 1]) group.add(mesh(new THREE.BoxGeometry(0.25, 4.2, 0.25).translate(strLink.a[0] + LINK_HALF + 3.1, 2.1, RING.y1 + HW_HALF + 30 + sg * 4), gm)); } }
   // ---- mountain road ----
   const mH = f => f.h;
   group.add(mesh(ribbon(mtnF, MTN_HALF, mH, true, false, 0.04, 9), roadM(mtTex)));
@@ -397,6 +488,9 @@ export function worldMapCanvas(cityMap) {
   for (const L of links) { g.strokeStyle = '#5a5e66'; g.lineWidth = 16; g.beginPath(); g.moveTo(...L.a); g.lineTo(...L.b); g.stroke(); }
   g.strokeStyle = '#5a5e66'; g.lineWidth = 14; g.beginPath(); g.moveTo(...padLink.a); g.lineTo(...padLink.b); g.stroke();
   road(mtnF, 16, '#2a2c30'); road(mtnF, 10, '#f2f2f2');
+  g.strokeStyle = '#5a5e66'; g.lineWidth = 16; g.beginPath(); g.moveTo(...strLink.a); g.lineTo(...strLink.b); g.stroke();
+  road(strF, HW_HALF * 2 + 8, '#2a2c30'); road(strF, HW_HALF * 2, '#e0a43a'); road(strF, 2, '#7a5418');
+  for (const x of [STR.x0, STR.x1]) { g.fillStyle = '#2a2c30'; g.beginPath(); g.arc(x, STR.y, STR.R + 4, 0, 7); g.fill(); g.fillStyle = '#e0a43a'; g.beginPath(); g.arc(x, STR.y, STR.R, 0, 7); g.fill(); }
   g.fillStyle = '#f2f2f2'; g.beginPath(); g.arc(SUMMIT.x, SUMMIT.y, SUMMIT.r, 0, 7); g.fill();
   g.fillStyle = '#5c6068'; g.fillRect(PAD.x0, PAD.y0, PAD.x1 - PAD.x0, PAD.y1 - PAD.y0); g.strokeStyle = '#ffd32a'; g.lineWidth = 3; for (const [cx, cy] of [[1270, 1000], [1340, 1000]]) { g.beginPath(); g.arc(cx, cy, 26, 0, 7); g.stroke(); }
   // the city map on top
@@ -410,12 +504,13 @@ export const REGION_POIS = [
   { kind: 'mountain', name: 'Dağ Yolu Girişi', x: RING.x1 + 40, y: 300 },
   { kind: 'beach', name: 'Altın Kum Plajı · Sahil Yolu', x: RING.x0, y: SIZE / 2 + 120 },
   { kind: 'highway', name: 'O-1 Otoyol · Kuzey', x: SIZE / 2 + 150, y: RING.y0 },
+  { kind: 'highway', name: 'Nitro Otobanı · dümdüz 2,5 km', x: strLink.b[0] + 60, y: STR.y },
 ];
 export const REGION_RING = RING;
 
 // respawn helper: nearest drivable spot on the motorway / mountain road, facing along the road
 export function nearestRoadSpot(x, y) { let best = null, bd = 1e18;
-  for (const F of [ringF, mtnF]) for (let i = 0; i < F.length; i += 2) { const f = F[i], d = (f.x - x) ** 2 + (f.y - y) ** 2; if (d < bd) { bd = d; best = { f, F }; } }
-  const f = best.f; let off = 0; if (best.F === ringF) { const side = Math.sign((x - f.x) * f.nx + (y - f.y) * f.ny) || 1; off = side * (HW.median + 0.6 + HW.lane * 1.5); }
+  for (const F of [ringF, mtnF, strF]) for (let i = 0; i < F.length; i += 2) { const f = F[i], d = (f.x - x) ** 2 + (f.y - y) ** 2; if (d < bd) { bd = d; best = { f, F }; } }
+  const f = best.f; let off = 0; if (best.F === ringF || best.F === strF) { const side = Math.sign((x - f.x) * f.nx + (y - f.y) * f.ny) || 1; off = side * (HW.median + 0.6 + HW.lane * 1.5); }
   const a = Math.atan2(f.ty, f.tx) + (off < 0 ? Math.PI : 0); return { x: f.x + f.nx * off, y: f.y + f.ny * off, a }; }
-export const _dbg = { ringF, mtnF, SUMMIT, PAD, links, padLink };
+export const _dbg = { ringF, mtnF, SUMMIT, PAD, links, padLink, STR, strF, strLink };

@@ -3,6 +3,13 @@ import * as THREE from 'three';
 import { personGeos } from './props.js';
 import { NB, P, ROAD, LANES, lightState, blocks, SW, CURB, CAR_COLORS, nowS } from './city.js';
 
+
+// kapalı (yoğunluk ayarı) araç: görünmez, dünyanın çok dışında bekler (eski sürümdeki misafir de onu uzakta çizer)
+export const PARK_XY = -30000;
+export function parkCar(c) { c.off = true; c.x = c.y = PARK_XY; c.v = 0; c.vx = c.vy = 0; c.brake = false; c.sig = 0; }
+// açılacak araç hemen belirmez: bir sonraki adımda, oyunculardan uzaksa (35 m) yerine konur (oyuncunun üstünde belirmesin)
+export function setOn(c, on) { if (on) { if (c.off) c.wantOn = true; } else { c.wantOn = false; if (!c.off) parkCar(c); } }
+export function tryOn(c, place, players) { place(); c.vx = c.vy = 0; if (players.some(p => Math.hypot(p.x - c.x, p.y - c.y) < 35)) { parkCar(c); return; } c.off = false; c.wantOn = false; c.v = c.v0; }
 const BL = P - ROAD;
 const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const right = d => [-DIRS[d][1], DIRS[d][0]];
@@ -18,7 +25,15 @@ export class Traffic {
     this.fleet = fleet; this.cars = []; this.remote = null;
     for (let k = 0; k < count; k++) this.spawn();
     this.cars.forEach((c, k) => { c.tid = k; });   // kalıcı kimlik (H25): çarpmalar sıra numarasıyla değil bununla bildirilir
+    this.baseN = count;
   }
+  // "Yoğun" trafik için ek şehir araçları: listenin (all) EN SONUNA gelir, böylece eski sürümle sıra eşleşmesi bozulmaz
+  // ortak rastgele sayı dizisi (seed) korunur: "Normal" trafikte araçlar eskisiyle birebir aynı yolları seçer
+  addExtra(n) { const kayit = seed; seed = 777; for (let k = 0; k < n; k++) { this.spawn(); const c = this.cars[this.cars.length - 1]; c.tid = 3000 + k; c.extra = true; parkCar(c); } seed = kayit; }
+  // trafik yoğunluğu: 0 yok · 1 az · 2 normal (eskisi gibi) · 3 yoğun — şehir + otoyol + Nitro Otobanı
+  setLevel(lv) { this.level = lv; const want = [0, Math.round(this.baseN / 2), this.baseN, this.cars.length][lv] ?? this.baseN;
+    this.cars.forEach((c, k) => setOn(c, k < want));
+    if (this.hw) this.hw.setLevel(lv); if (this.str) this.str.setLevel(lv); }
   spawn() {
     for (let tries = 0; tries < 50; tries++) {
       const i = Math.floor(rnd() * (NB + 1)), j = Math.floor(rnd() * (NB + 1)), d = Math.floor(rnd() * 4);
@@ -58,12 +73,13 @@ export class Traffic {
     const cars = this.cars, peds = this.peds ? this.peds.onRoad : [];
     this.time = (this.time || 0) + dt;
     for (const c of cars) {
+      if (c.off) { if (c.wantOn) tryOn(c, () => this.place(c), players); continue; }
       if (wreckCheck(c)) { this.place(c); wreckStep(c, dt); continue; }
       const ca = Math.cos(c.a), sa = Math.sin(c.a);
       let gap = 1e9, vl = 0;
       const look = (ox, oy, ovx, ovy, half) => { const dx = ox - c.x, dy = oy - c.y, fwd = dx * ca + dy * sa; if (fwd <= 0 || fwd > 40) return; const lat = Math.abs(-dx * sa + dy * ca); if (lat > 1.9) return;
         const g = fwd - c.len / 2 - half; if (g < gap) { gap = g; vl = Math.max(0, ovx * ca + ovy * sa); } };
-      for (const o of cars) if (o !== c) look(o.x, o.y, o.vx / dt, o.vy / dt, o.len / 2);
+      for (const o of cars) if (o !== c && !o.off) look(o.x, o.y, o.vx / dt, o.vy / dt, o.len / 2);
       const g0 = gap; for (const p of players) look(p.x, p.y, p.vx || 0, p.vy || 0, 2.3); const byPlayer = gap < g0;
       for (const p of peds) look(p.x, p.y, 0, 0, 0.5);   // pedestrians on the crossing have right of way
       // red light: virtual stopped car at the stop line
@@ -73,7 +89,7 @@ export class Traffic {
         if (st === 0) c.commit = null;
         // left turn: yield to oncoming traffic
         if (c.next === (c.d + 3) % 4 && toStop < 6 && toStop > -1) { const bi = c.i + DIRS[c.d][0], bj = c.j + DIRS[c.d][1], od = (c.d + 2) % 4;
-          const conflict = cars.some(o => o !== c && ((!o.turn && o.d === od && o.i + DIRS[od][0] === bi && o.j + DIRS[od][1] === bj && BL - o.s < 38 && o.v > 0.5 && o.next !== (od + 3) % 4) || (o.turn && o.turn.bi === bi && o.turn.bj === bj && o.d === od && o.turn.nd === od)));
+          const conflict = cars.some(o => o !== c && !o.off && ((!o.turn && o.d === od && o.i + DIRS[od][0] === bi && o.j + DIRS[od][1] === bj && BL - o.s < 38 && o.v > 0.5 && o.next !== (od + 3) % 4) || (o.turn && o.turn.bi === bi && o.turn.bj === bj && o.d === od && o.turn.nd === od)));
           if (conflict && toStop + 1.5 < gap) { gap = Math.max(0.01, toStop + 1.5); vl = 0; } }
         // slow for the coming turn
         if (c.next !== c.d) { const vt = 6.5; const rem = BL - c.s; c.vlim = Math.sqrt(vt * vt + 2 * 3 * Math.max(0, rem)); } else c.vlim = 99; }
@@ -99,8 +115,11 @@ export class Traffic {
       this.place(c);
     }
     if (this.hw) this.hw.step(dt, players);
+    if (this.str) this.str.step(dt, players);
   }
-  all() { return this.hw ? this.cars.concat(this.hw.cars) : this.cars; }
+  // sıra: eski şehir araçları · otoyol · Nitro Otobanı · ek (yoğun) şehir araçları — çok oyunculuda araçlar sıra numarasıyla eşleşir
+  all() { const b = this.baseN ?? this.cars.length, out = b < this.cars.length ? this.cars.slice(0, b) : this.cars.slice();
+    if (this.hw) for (const c of this.hw.cars) out.push(c); if (this.str) for (const c of this.str.cars) out.push(c); for (let i = b; i < this.cars.length; i++) out.push(this.cars[i]); return out; }
   // kalıcı kimlikler (H25): host saniyede bir pakete ekler (ti); misafir çarpmayı bu kimlikle bildirir
   ids() { return this.all().map(c => c.tid); }
   byTid(t) { if (!this._tid || this._tidN !== this.all().length) { this._tid = new Map(this.all().map(c => [c.tid, c])); this._tidN = this.all().length; } return this._tid.get(t); }
@@ -135,7 +154,7 @@ export class Traffic {
     const f = this.fleet;
     if (this.remote) {   // follower: interpolate toward host state with prediction
       const age = Math.min(0.3, (performance.now() - this.remoteT) / 1000), k = 1 - Math.exp(-dt * 10);
-      this.all().forEach((c, n) => { const r = this.remote[n]; if (!r) return; const px = r[0] + Math.cos(r[2]) * r[4] * age, py = r[1] + Math.sin(r[2]) * r[4] * age;
+      this.all().forEach((c, n) => { const r = this.remote[n]; if (!r || r[0] <= PARK_XY / 2) { if (!c.off) parkCar(c); return; } if (c.off) { c.off = false; c.x = r[0]; c.y = r[1]; c.a = r[2]; } const px = r[0] + Math.cos(r[2]) * r[4] * age, py = r[1] + Math.sin(r[2]) * r[4] * age;
         if (Math.hypot(px - c.x, py - c.y) > 15) { c.x = px; c.y = py; c.a = r[2]; }
         const ox = c.x, oy = c.y; c.x += (px - c.x) * k; c.y += (py - c.y) * k; let da = r[2] - c.a; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI; c.a += da * k; c.brake = !!r[3]; c.sig = r[5] || 0; c.honk = r[6] ? 0.2 : 0; c.vx = (c.x - ox); c.vy = (c.y - oy); c.v = r[4];
         c.smoke = r[7] || 0;
@@ -143,10 +162,10 @@ export class Traffic {
         const fxN = r[8] || 0; if (c.fxSeen === undefined) c.fxSeen = fxN; else if (fxN !== c.fxSeen) { c.fxSeen = fxN; if (fxN) c.fx = { x: r[9], y: r[10], v: r[11] || 0 }; } });
     }
     const ah = this.remote ? 0 : (this.ahead || 0);
-    for (const c of this.all()) { const s = (c.v || 0) * ah; f.set(c.id, c.x + (c.crash ? 0 : Math.cos(c.a) * s), c.y + (c.crash ? 0 : Math.sin(c.a) * s), c.a, c.brake || !!c.crash, true, c.sig || 0); }
+    for (const c of this.all()) { if (c.off) { f.set(c.id, PARK_XY, PARK_XY, 0, false, false, 0); continue; } const s = (c.v || 0) * ah; f.set(c.id, c.x + (c.crash ? 0 : Math.cos(c.a) * s), c.y + (c.crash ? 0 : Math.sin(c.a) * s), c.a, c.brake || !!c.crash, true, c.sig || 0); }
   }
   // obstacles for the player's physics
-  obstacles(dt) { return this.all().map(c => ({ ref: c, x: c.x, y: c.y, a: c.a, vx: c.crash ? (c.kvx || 0) : Math.cos(c.a) * c.v, vy: c.crash ? (c.kvy || 0) : Math.sin(c.a) * c.v })); }
+  obstacles(dt) { return this.all().filter(c => !c.off).map(c => ({ ref: c, x: c.x, y: c.y, a: c.a, vx: c.crash ? (c.kvx || 0) : Math.cos(c.a) * c.v, vy: c.crash ? (c.kvy || 0) : Math.sin(c.a) * c.v })); }
 }
 function bez(A, C, B, t) { const u = 1 - t; return [u * u * A[0] + 2 * u * t * C[0] + t * t * B[0], u * u * A[1] + 2 * u * t * C[1] + t * t * B[1]]; }
 

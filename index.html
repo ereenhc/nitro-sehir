@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>Turbo Pist 3D · Şehir</title>
+<title>Nitro Şehir 3D</title>
 <link rel="icon" href="favicon.svg" vite-ignore type="image/svg+xml">
 <link rel="icon" href="favicon-32.png" vite-ignore sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" vite-ignore href="apple-touch-icon.png">
@@ -64,8 +64,9 @@ input[type=text]:focus{border-color:#ffd32a}
 .seg button.on{background:#ffd32a;color:#111}
 .cols{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
 #menu .cols{grid-template-columns:1fr 1fr;gap:0 8px}
-#menu .cols>div:first-child{grid-column:1/-1}
+#menu .cols>div:first-child,#menu .cols>div:has(#trSeg){grid-column:1/-1}
 #menu .seg button{white-space:nowrap;min-width:0}
+#menu #aSeg button{padding-left:3px;padding-right:3px}   /* 3 seçenek (Açık/Drift/Kapalı) dar telefonda da sığsın */
 .cols2{display:grid;grid-template-columns:1fr 1.3fr;gap:8px}
 #street{position:absolute;left:16px;bottom:34px;text-shadow:0 2px 6px rgba(0,0,0,.8)}
 #stName{font-family:Bungee,sans-serif;font-size:24px;line-height:1.1}
@@ -115,6 +116,29 @@ kbd{font:600 11px Inter;background:rgba(255,255,255,.14);border-radius:5px;paddi
 .vcard b{font-size:12.5px;font-weight:800}
 .vcard span{font-size:10px;opacity:.6;line-height:1.25}
 .vcard.on{border-color:#ffd32a;background:rgba(255,211,42,.1)}
+#garageBtn{width:100%;margin-top:6px;min-height:44px;padding:10px 14px;font-size:14px}
+#gMoney{font-family:Bungee,Inter,sans-serif;font-weight:400;color:#ffd32a}
+.glist{display:flex;flex-direction:column;gap:10px}
+.gitem{padding:12px;border-radius:12px;background:rgba(255,255,255,.05);border:1.5px solid rgba(255,255,255,.08)}
+.gitem .gh{display:flex;align-items:center;gap:8px;font-weight:800;font-size:14px}
+.gitem .gh span{flex:1;min-width:0}
+.pips{display:flex;gap:4px;flex:0 0 auto}.pips i{width:18px;height:8px;border-radius:4px;background:rgba(255,255,255,.15)}.pips i.on{background:#ffd32a}
+.gitem p{font-size:12px;color:rgba(232,235,239,.7);margin:6px 0 10px;line-height:1.4}
+.gitem .gfx{display:block;font-style:normal;font-weight:600;color:#ffd32a;margin-top:3px}
+#driftMeter{position:absolute;left:50%;top:22vh;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 16px;border-radius:12px;background:rgba(8,10,14,.7);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.12);pointer-events:none;zoom:var(--ui)}
+#driftMeter .dl{font:800 11px Inter,sans-serif;letter-spacing:.08em;color:rgba(232,235,239,.75)}
+#driftMeter .dl b{display:none;margin-left:4px;padding:1px 5px;border-radius:4px;background:#2ed573;color:#07090d}
+#driftMeter.x .dl b{display:inline-block}
+#dmP{font:400 24px Bungee,Inter,sans-serif;color:#ffd32a;line-height:1.1}
+#dmT{font:600 12px Inter,sans-serif;color:#e8ebef;opacity:.8}
+#dmR{font:600 11px Inter,sans-serif;color:#e8ebef;opacity:.55}#dmR:empty{display:none}
+.gstats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px}
+.gstats>div{display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 4px;border-radius:10px;background:rgba(255,255,255,.05);border:1.5px solid rgba(255,255,255,.08);min-width:0}
+.gstats span{font:600 10.5px Inter,sans-serif;text-transform:uppercase;letter-spacing:.06em;color:rgba(232,235,239,.62);text-align:center}
+.gstats b{font:400 14px Bungee,Inter,sans-serif;color:#ffd32a;white-space:nowrap}
+.gitem .grow{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap}
+.gitem .grow>button{flex:1 1 160px;min-height:44px;padding:10px 12px;font-size:13.5px}
+.gitem .grow .seg{flex:0 0 auto}.gitem .grow .seg button{min-height:38px;padding:8px 12px}
 .vcard:hover{background:rgba(255,255,255,.08)}
 #br{position:absolute;right:10px;bottom:6px;width:300px;height:220px}
 #gauge{width:300px;height:220px;display:block}
@@ -212,7 +236,7 @@ body.touch #street{bottom:auto;top:104px;transform:scale(.75);transform-origin:t
   <div class="btns"><button class="go" id="glLostBtn">Yeniden yükle</button></div></div>
 <div id="errBar" class="hidden"><span>⚠️ Bir hata oluştu: <span id="errMsg"></span> · Oyun devam edebilir; sorun sürerse kaydedip yenile.</span>
   <button id="errReload">Kaydet ve yenile</button><button class="sec" id="errClose">Kapat</button></div>
-<div id="loading"><div class="ld"><div class="ldt">TURBO PİST<small>3D</small></div><div class="ldbar"><div></div></div><div class="ldm">Şehir, araba ve gökyüzü yükleniyor…</div></div></div>
+<div id="loading"><div class="ld"><div class="ldt">NİTRO ŞEHİR<small>3D</small></div><div class="ldbar"><div></div></div><div class="ldm">Şehir, araba ve gökyüzü yükleniyor…</div></div></div>
 
 <div id="hud" class="hidden">
   <div id="tl" class="box">
@@ -230,7 +254,7 @@ body.touch #street{bottom:auto;top:104px;transform:scale(.75);transform-origin:t
   <canvas id="mini" width="190" height="190"></canvas>
   <div id="street" class="hidden"><div id="stName"></div><div id="stDist"></div></div>
   <div id="freeBar" class="box hidden"><span id="freeInfo"></span><button class="sec" id="freeCopy">🔗 Davet</button><button class="sec hidden" id="freeGo">👋 Arkadaşına git (T)</button></div>
-  <div id="wallet" class="hidden">₺ 0</div><div id="wpInfo" class="hidden"></div><div id="svcPrompt" class="hidden"></div>
+  <div id="wallet" class="hidden">₺ 0</div><div id="driftMeter" class="hidden"><span class="dl">🔥 DRİFT <b>×1,5</b></span><span id="dmP">+₺0</span><span id="dmT">0.0 sn</span><span id="dmR"></span></div><div id="wpInfo" class="hidden"></div><div id="svcPrompt" class="hidden"></div>
   <div id="br"><canvas id="gauge" width="300" height="220"></canvas></div>
   <div id="bl"><span id="hNet"></span></div>
   <div id="lights" class="hidden"><div></div><div></div><div></div><div></div><div></div></div>
@@ -240,13 +264,14 @@ body.touch #street{bottom:auto;top:104px;transform:scale(.75);transform-origin:t
 
 <div id="menu" class="panel">
   <div class="mscroll">
-  <h1>TURBO PİST<small>3D</small></h1>
+  <h1>NİTRO ŞEHİR<small>3D</small></h1>
   <div class="sub">Şehirde serbest sürüş · pistte yarış · arkadaşınla online</div>
   <div class="mcols"><div class="mL">
   <label>Adın</label>
   <input type="text" id="name" maxlength="14" placeholder="Pilot">
   <label>Araç</label>
   <div class="vgrid" id="vSel"></div>
+  <button class="sec" id="garageBtn" type="button">🔧 Garaj · Yükseltmeler</button>
   <label>Araba rengi</label>
   <div class="swatches" id="swatches"></div>
   </div><div class="mR">
@@ -260,8 +285,9 @@ body.touch #street{bottom:auto;top:104px;transform:scale(.75);transform-origin:t
   <div class="row"><input type="text" id="code" maxlength="6" style="text-transform:uppercase;letter-spacing:6px;font:800 18px Inter,sans-serif"><button class="sec" id="newCode" title="Yeni kod">🎲</button></div>
   <div class="cols">
     <div><label>Grafik</label><div class="seg" id="qSeg"><button data-v="low">Düşük</button><button data-v="med">Orta</button><button data-v="high">Yüksek</button><button data-v="ultra" title="Yüksek + ortam gölgelendirmesi (güçlü ekran kartı ister)">Ultra</button></div></div>
+    <div><label>Trafik</label><div class="seg" id="trSeg"><button data-v="0">Yok</button><button data-v="1">Az</button><button data-v="2">Normal</button><button data-v="3">Yoğun</button></div></div>
     <div><label>Vites</label><div class="seg" id="gSeg"><button data-v="auto">Oto</button><button data-v="manual">Manuel</button></div></div>
-    <div><label>Yardımlar</label><div class="seg" id="aSeg"><button data-v="on">Açık</button><button data-v="off">Kapalı</button></div></div>
+    <div><label>Yardımlar</label><div class="seg" id="aSeg"><button data-v="on">Açık</button><button data-v="drift" title="Kayma kontrolü gevşek: arabayı yana yatırıp kaydırabilirsin">Drift</button><button data-v="off">Kapalı</button></div></div>
   </div>
   </div></div>
   <div class="note" id="netNote">Bağlantı kontrol ediliyor…</div>
@@ -293,6 +319,15 @@ body.touch #street{bottom:auto;top:104px;transform:scale(.75);transform-origin:t
     <button class="go" id="joinBtn" disabled>Odaya Gir</button>
     <button class="sec" id="soloBtn">Tek Başına Antrenman</button>
   </div>
+</div>
+
+<div id="garage" class="panel hidden">
+  <h1 style="font-size:30px">🔧 GARAJ</h1>
+  <div class="sub"><span id="gCar"></span> · <b id="gMoney"></b></div>
+  <div class="gstats"><div><span>Toplam yol</span><b id="gsKm">0 km</b></div><div><span>En yüksek hız</span><b id="gsHiz">0 km/s</b></div><div><span>En iyi drift</span><b id="gsDrift">₺0</b></div></div>
+  <div class="glist" id="gList"></div>
+  <div class="note">Yükseltmeler şehirde çalışır. Pist yarışlarında herkes eşittir, orada kapalıdır.</div>
+  <div class="btns"><button class="sec" id="garageClose" type="button">Menüye Dön</button></div>
 </div>
 
 <div id="lobby" class="panel hidden">
@@ -330,7 +365,8 @@ body.touch #street{bottom:auto;top:104px;transform:scale(.75);transform-origin:t
     <div><label>Vites</label><div class="seg" id="pGear"><button data-v="auto">Oto</button><button data-v="manual">Manuel</button></div></div>
     <div><label>Ses</label><div class="seg" id="pSnd"><button data-v="on">Açık</button><button data-v="off">Kapalı</button></div></div>
   </div>
-  <div class="btns"><button class="go" id="resumeBtn">Devam Et</button><button class="sec" id="respawnBtn">Yola Geri Dön</button><button class="sec" id="pauseMenuBtn">Ana Menü</button></div>
+  <div><label>Trafik</label><div class="seg" id="pTraf"><button data-v="0">Yok</button><button data-v="1">Az</button><button data-v="2">Normal</button><button data-v="3">Yoğun</button></div></div>
+  <div class="btns"><button class="go" id="resumeBtn">Devam Et</button><button class="sec hidden" id="pauseGarageBtn">🔧 Garaj · Yükseltmeler</button><button class="sec" id="respawnBtn">Yola Geri Dön</button><button class="sec" id="pauseMenuBtn">Ana Menü</button></div>
   <div class="note" id="pauseNote">Esc ile devam edebilirsin.</div>
 </div>
 <div id="toast" style="opacity:0"></div>

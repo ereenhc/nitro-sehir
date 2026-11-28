@@ -1,6 +1,8 @@
 // Kayıt (localStorage 'tp8_save') okuma + sürüm geçişi (migrasyon).
 //
-// Biçim: { v, money, veh:{<araç>:{fuel,damage}}, km, best:{<araç>:ms}, econ2 }
+// Biçim: { v, money, veh:{<araç>:{fuel,damage}}, km, best:{<araç>:ms}, econ2, upg:{<araç>:{m,s,d,on}}, rek }
+//   rek: {drift:₺, hiz:{<araç>:km/s}} rekorlar (sonradan eklendi; yoksa sıfır).
+//   upg: garaj yükseltmeleri (motor/şanzıman/drift seviyesi 0–3, drift açık mı). Sonradan eklendi, eski kayıtta yok → boş.
 //   v yok  → sürüm 0 (Aşama 3 öncesi bütün kayıtlar). Alanlar aynı; sadece v=1 eklenir.
 //   v = 1  → bu sürüm.
 //   v > 1  → daha yeni bir oyun sürümünün kaydı (ör. önizleme ya da güncelleme sonrası eski sekme):
@@ -37,6 +39,8 @@ export function loadSave(store) {
   if (s.km != null && !num(s.km)) delete s.km;
   if (s.veh != null && !isObj(s.veh)) delete s.veh;
   if (s.best != null && !isObj(s.best)) delete s.best;
+  if (s.upg != null && !isObj(s.upg)) delete s.upg;
+  if (s.rek != null && !isObj(s.rek)) delete s.rek;
   let v = num(s.v) ? Math.floor(s.v) : 0;
   while (v < SAVE_VERSION) { s = GECISLER[v](s); v++; s.v = v; }
   return s;

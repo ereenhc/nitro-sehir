@@ -1,4 +1,4 @@
-# Turbo Pist 3D
+# Nitro Şehir 3D
 
 Tarayıcıda çalışan, kurulum gerektirmeyen bir 3B sürüş oyunu (three.js). Şehirde serbest dolaş, pistte yarış,
 arkadaşlarınla aynı şehirde birlikte sür. Bilgisayarda klavye ya da oyun koluyla, telefonda dokunmatik kontrollerle oynanır;

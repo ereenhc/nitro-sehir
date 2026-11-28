@@ -15,6 +15,7 @@ import { buildCar, dentCar, repairCar, drawGauges, CAR, makeFleet, loadCarModel,
 import { buildServices, SERVICE_STYLE } from './services.js';
 import { dentModel, crackWindscreen, repairModel, breakLamps } from './damage.js';
 import { Car, OPTS as PHYS, setSpec, P as SPEC } from './physics.js';
+import { upgradeSpec } from './upgrades.js';
 import { VEHICLES, VEHICLE_IDS, loadVehicle, buildVehicle, vehicleReady, sablonlar } from './vehicles.js';
 import { CarAudio } from './audio.js';
 import { Particles, SkidMarks } from './effects.js';
@@ -22,7 +23,7 @@ import { Net, PROTO } from './net.js';
 import { loadCityImages, buildCity, cityWorld, streetName, district, nearestLane, cityMapCanvas, SIZE, P as CP, LANES, CLOCK } from './city.js';
 import { Traffic, Pedestrians } from './traffic.js';
 import { findRoute, routeLength } from './route.js';
-import { buildRegions, terrainH, regionSurface, regionName, collideRegions, HighwayTraffic, worldMapCanvas, REGION_POIS, nearestRoadSpot, _dbg as REGDBG } from './regions.js';
+import { buildRegions, terrainH, regionSurface, regionName, collideRegions, HighwayTraffic, StraightTraffic, worldMapCanvas, REGION_POIS, nearestRoadSpot, _dbg as REGDBG } from './regions.js';
 window.__tpKodBasladi=true;   // açılış bekçisi (index.html): kod çalışmaya başladı → yavaşlık bozukluk sayılmaz
 
 const $=id=>document.getElementById(id);
@@ -37,11 +38,27 @@ const store={ get(k){ try{ const v=localStorage.getItem(DEPO_ONEK+k); return v==
 const SAVE=loadSave(store);   // sürüm alanı + geçiş: js/save.js
 SAVE.money??=2500; SAVE.veh??={}; SAVE.km??=0; SAVE.best??={};
 if(!SAVE.econ2){ SAVE.econ2=1; SAVE.money=Math.max(0,SAVE.money)+3000; }   // economy rebalance: one-off top-up
+// ---- garaj: araç yükseltmeleri (araç başına, SAVE.upg[araç]={m,s,d,on}) · yalnız şehirde etkili, pistte herkes eşit ----
+SAVE.upg??={};
+SAVE.rek??={}; SAVE.rek.drift??=0; SAVE.rek.hiz??={};   // rekorlar: en iyi drift (₺), araç başına en yüksek hız (km/s, şehirde)
+let garageOpen=false, garageFrom='menu';
+const UPG=[
+  {k:'m',icon:'🔧',name:'Motor',price:[3000,6000,10000],desc:'Daha çok güç, motor daha yüksek devre çıkar: son hız artar.',fx:L=>'+%'+(6*L)+' güç, +%'+(4*L)+' son hız'},
+  {k:'s',icon:'⚙️',name:'Şanzıman',price:[2500,5000,8000],desc:'Vitesler daha hızlı geçer; her seviye bir vites daha ekler (elektrikli araçta daha çabuk hızlanır).',fx:(L,ev)=>ev?'kalkış %'+(3*L)+' daha güçlü':'+'+L+' vites, geçiş %'+[0,25,45,60][L]+' daha hızlı'},
+  {k:'d',icon:'💨',name:'Drift kiti',price:[2000,4000,6000],desc:'Arka lastikler daha kolay kayar, araba yana rahat yatar.',car:true,fx:L=>'arka tutuş −%'+[0,7,14,21][L]},
+];
+const isBikeId=id=>String(VEHICLES[id]?.proc||'').startsWith('bike');
+function upgOf(id){ const u=SAVE.upg[id]||{}; return {m:Math.min(3,u.m|0),s:Math.min(3,u.s|0),d:isBikeId(id)?0:Math.min(3,u.d|0),on:u.on!==false}; }
+// arabanın gerçek değerleri + satın alınan yükseltmeler (pistte ya da menüde pist seçiliyken: yalın değerler)
+function applySpec(){ const id=settings.vehicle, base=VEHICLES[id].spec||{}; setSpec(base);
+  if(!W||W.kind!=='city') return; const u=upgOf(id); if(!u.m&&!u.s&&!(u.d&&u.on)) return;
+  setSpec(upgradeSpec(base,{...SPEC},u)); }
 const isTouch=('ontouchstart' in window)||navigator.maxTouchPoints>0;
 
 const settings={
   quality: store.get('tp3_quality') || null,
-  manual: store.get('tp3_manual')==='1', assists: store.get('tp3_assists')!=='0',
+  traffic: [0,1,2,3].includes(+store.get('tp9_trafik')) && store.get('tp9_trafik')!=null ? +store.get('tp9_trafik') : 2,   // 0 yok · 1 az · 2 normal · 3 yoğun
+  manual: store.get('tp3_manual')==='1', assists: store.get('tp3_assists')!=='0', drift: store.get('tp3_assists')==='2',
   name: store.get('tp_name')||'', color: store.get('tp3_color')||COLORS[0],
   vehicle: VEHICLE_IDS.includes(store.get('tp7_veh'))?store.get('tp7_veh'):'f458',
   map: store.get('tp4_map')||'city', time: store.get('tp4_time')||'day', weather: store.get('tp6_wx')||'clear',
@@ -148,7 +165,9 @@ function ensureWorld(map){
     const svc=buildServices(c.group); const cmap=cityMapCanvas(); drawServiceIcons(cmap,svc.list);
     const cg=c.group.getObjectByName('cityGround'); const reg=buildRegions(c.group,settings.quality,cg&&cg.material); if(cg) cg.visible=false;
     mergeStatic(c.group,200);
-    traffic.hw=new HighwayTraffic(fleet,5); const map=worldMapCanvas(cmap);
+    traffic.hw=new HighwayTraffic(fleet,5); traffic.str=new StraightTraffic(fleet,10);   // otoyol + Nitro Otobanı
+    traffic.hw.addExtra(3); traffic.addExtra(30); traffic.setLevel(settings.traffic);   // "Yoğun" için ek araçlar listenin sonunda
+    const map=worldMapCanvas(cmap);
     worlds.city={kind:'city',group:c.group,city:c,svc,reg,traffic,peds,phys:openWorld,lampLights,map,services:svc.list.concat(REGION_POIS.map(p=>({...p,rect:null})))}; registerCull(c.group); }
   return worlds[map];
 }
@@ -161,7 +180,7 @@ function useWorld(map){
   for(const k in worlds){ const on=worlds[k]===W; worlds[k].group.visible=on; if(worlds[k].peds) for(const m of worlds[k].peds.meshes) m.visible=on; }
   for(const k of ['body','glass','dark','head','tail']) {}   // fleet only used in the city
   fleetVisible(map==='city');
-  phys.world=W.phys; setTimeout(precompile,0); applyTime(settings.time); miniBg=null; $('mini').classList.toggle('sq',map==='track');
+  phys.world=W.phys; applySpec(); setTimeout(precompile,0); applyTime(settings.time); miniBg=null; $('mini').classList.toggle('sq',map==='track');
 }
 // static batching: hundreds of small props (station pumps, signs, rails...) become one mesh per material per 200 m cell
 function mergeStatic(group,cell=200){ group.updateMatrixWorld(true); const buckets=new Map(), victims=[]; const v=new THREE.Vector3();
@@ -285,7 +304,7 @@ function applyWeather(wx){
 }
 
 // ---------------- local car ----------------
-const phys=new Car(); phys.manual=settings.manual; phys.assists=settings.assists; phys.world=trackWorld;
+const phys=new Car(); phys.manual=settings.manual; phys.assists=settings.assists; phys.drift=settings.drift && !isBikeId(settings.vehicle); phys.world=trackWorld;
 // cabin lighting: the city HDR is warm/golden, which turned every interior olive-yellow. Inside the car, light comes from the
 // windows as soft neutral daylight, so cabin surfaces use a neutral studio environment instead of the scene's warm one.
 let cabinEnv=null;
@@ -383,7 +402,7 @@ async function setVehicle(id){
   if(!vehicleReady(id)){ toast(VEHICLES[id].name+' yükleniyor…',1500); const ok=await loadVehicle(id); if(!ok){ toast('Araç yüklenemedi',2500); return; } if(settings.vehicle!==id) return; }
   const old=model; const nm=makeVehicleModel(id,settings.color);
   scene.remove(old.root); model=nm; scene.add(model.root); model.body.add(headSpot); model.body.add(headTarget); attachMirrors(); aracBirak(old);
-  updateReflections.on=false; setSpec(VEHICLES[id].spec); phys.gear=1; audio.profile=VEHICLES[id].sound; if(online) net.set(myPres());
+  updateReflections.on=false; applySpec(); applyAssists(); phys.gear=1; audio.profile=VEHICLES[id].sound; if(online) net.set(myPres());
   $('vehCredit').textContent=VEHICLES[id].credit; }
 function renderVehicleCards(){ const box=$('vSel'); if(!box) return; box.innerHTML='';
   for(const id of VEHICLE_IDS){ const V=VEHICLES[id]; const b=document.createElement('button'); b.className='vcard'+(id===settings.vehicle?' on':''); b.type='button';
@@ -491,14 +510,19 @@ renderVehicleCards(); $("vehCredit").textContent=VEHICLES[settings.vehicle].cred
 function seg(id,val,on){ const el=$(id); [...el.children].forEach(b=>{ b.classList.toggle('on',b.dataset.v===val); b.onclick=()=>{ [...el.children].forEach(x=>x.classList.remove('on')); b.classList.add('on'); on(b.dataset.v); }; }); }
 seg('qSeg',ULTRA?'ultra':settings.quality,v=>{ store.set('tp3_quality',v); if(v!==(ULTRA?'ultra':settings.quality)){ toast('Grafik ayarı uygulanıyor…'); setTimeout(()=>location.reload(),400); } });
 seg('gSeg',settings.manual?'manual':'auto',v=>{ settings.manual=v==='manual'; phys.manual=settings.manual; store.set('tp3_manual',settings.manual?'1':'0'); });
-seg('aSeg',settings.assists?'on':'off',v=>{ settings.assists=v==='on'; phys.assists=settings.assists; store.set('tp3_assists',settings.assists?'1':'0'); });
+// Yardımlar: Açık / Drift / Kapalı. Kayıt: '1' / '2' / '0' (eski sürüm '2'yi 'Açık' okur)
+seg('aSeg',settings.drift?'drift':settings.assists?'on':'off',v=>{ settings.assists=v!=='off'; settings.drift=v==='drift'; applyAssists(); store.set('tp3_assists',settings.drift?'2':settings.assists?'1':'0'); });
+function applyAssists(){ phys.assists=settings.assists; phys.drift=settings.drift && !isBikeId(settings.vehicle); }
 seg('mSeg',settings.map,v=>{ settings.map=v; store.set('tp4_map',v); toast(v==='city'?'Harita yükleniyor…':'Pist yükleniyor…',1200); setTimeout(()=>{ useWorld(v); parkShowcase(); updateMenuLabels(); },30); });
 seg('tSeg',settings.time,v=>{ settings.time=v; store.set('tp4_time',v); applyTime(v); shareSet('tm',v); });
+function setTraffic(v){ settings.traffic=+v; store.set('tp9_trafik',String(settings.traffic)); if(worlds.city) worlds.city.traffic.setLevel(settings.traffic);
+  if(online&&!net.isHost) toast('Çok oyunculuda trafiği odayı açan kişinin ayarı belirler',2200); }
+seg('trSeg',String(settings.traffic),v=>{ setTraffic(v); seg('pTraf',String(settings.traffic),()=>{}); });
 seg('wSeg',settings.weather,v=>{ store.set('tp6_wx',v); applyWeather(v); shareSet('wx',v); });
 function setupMenuSegs(){ seg('gSeg',settings.manual?'manual':'auto',v=>{ settings.manual=v==='manual'; phys.manual=settings.manual; store.set('tp3_manual',settings.manual?'1':'0'); }); seg('tSeg',settings.time,v=>{ settings.time=v; store.set('tp4_time',v); applyTime(v); shareSet('tm',v); }); seg('wSeg',settings.weather,v=>{ store.set('tp6_wx',v); applyWeather(v); shareSet('wx',v); }); }
 function updateMenuLabels(){ $('soloBtn').textContent=settings.map==='city'?'Tek Başına Gez':'Tek Başına Antrenman'; }
 function cleanName(){ return (nameIn.value.trim()||'Pilot').slice(0,14); }
-function show(id){ ['menu','lobby','results','pause'].forEach(p=>$(p).classList.toggle('hidden',p!==id)); }
+function show(id){ ['menu','lobby','results','pause','garage'].forEach(p=>$(p).classList.toggle('hidden',p!==id)); garageOpen=id==='garage'; }
 function toast(msg,ms=2500){ const t=$('toast'); t.textContent=msg; t.style.opacity=1; clearTimeout(toast._t); toast._t=setTimeout(()=>t.style.opacity=0,ms); }
 function saveName(){ settings.name=cleanName(); store.set('tp_name',settings.name); }
 
@@ -534,6 +558,29 @@ $('joinBtn').onclick=async()=>{
     if(settings.map==='city') startFree(); else enterLobby(); }
   else { net.set({...myPres(), ready:false, st:'lobby', raceId:null}); enterLobby(); $('lobbyNote').textContent='Oda kurucusunun haritası bekleniyor…'; }
 };
+// ---- garaj ekranı (menüden açılır) ----
+// menüden ya da (şehirde) duraklatma menüsünden açılır; kapanınca geldiği yere döner
+function showGarage(on){ if(on){ garageFrom=$('pause').classList.contains('hidden')?'menu':'pause'; show('garage'); renderGarage(); } else show(garageFrom); }
+function renderGarage(){ const id=settings.vehicle, u=upgOf(id); $('gCar').textContent=VEHICLES[id].name; $('gMoney').textContent=money(SAVE.money);
+  setText('gsKm',(SAVE.km||0).toLocaleString('tr-TR',{maximumFractionDigits:1})+' km'); setText('gsHiz',(SAVE.rek.hiz[id]||0)+' km/s'); setText('gsDrift',money(SAVE.rek.drift||0));
+  const box=$('gList'); box.innerHTML='';
+  for(const d of UPG){ if(d.car && isBikeId(id)) continue; const L=u[d.k];
+    const el=document.createElement('div'); el.className='gitem';
+    const h=document.createElement('div'); h.className='gh'; const nm=document.createElement('span'); nm.textContent=d.icon+' '+d.name;
+    const pips=document.createElement('div'); pips.className='pips'; for(let i=0;i<3;i++){ const p=document.createElement('i'); if(i<L) p.className='on'; pips.appendChild(p); } h.append(nm,pips);
+    const ds=document.createElement('p'); ds.textContent=d.desc; const fx=document.createElement('em'); fx.className='gfx'; const ev=!!(VEHICLES[id].spec||{}).ev; fx.textContent=L>0?'Şu an: '+d.fx(L,ev)+(L<3?' → sonraki: '+d.fx(L+1,ev):''):'Sonraki: '+d.fx(1,ev); ds.appendChild(fx);
+    const row=document.createElement('div'); row.className='grow'; const b=document.createElement('button'); b.type='button';
+    if(L>=3){ b.className='sec'; b.disabled=true; b.textContent='✓ En üst seviye'; }
+    else { const p=d.price[L]; b.textContent='Seviye '+(L+1)+' · '+money(p); if(SAVE.money<p){ b.className='sec'; b.disabled=true; b.textContent+=' · paran yetmiyor'; } else b.onclick=()=>buyUpg(d); }
+    row.appendChild(b);
+    if(d.k==='d' && L>0){ const sg=document.createElement('div'); sg.className='seg'; for(const [v,t] of [['on','Açık'],['off','Kapalı']]){ const x=document.createElement('button'); x.type='button'; x.textContent=t; x.classList.toggle('on',(v==='on')===u.on);
+        x.onclick=()=>{ (SAVE.upg[id]??={}).on=(v==='on'); store.set('tp8_save',JSON.stringify(SAVE)); applySpec(); renderGarage(); }; sg.appendChild(x); } row.appendChild(sg); }
+    el.append(h,ds,row); box.appendChild(el); } }
+function buyUpg(d){ const id=settings.vehicle, L=upgOf(id)[d.k]; if(L>=3) return; const p=d.price[L]; if(SAVE.money<p){ toast('Paran yetmiyor',1500); return; }
+  SAVE.money-=p; const u=(SAVE.upg[id]??={}); u[d.k]=L+1; if(d.k==='d') u.on=true; store.set('tp8_save',JSON.stringify(SAVE)); applySpec(); renderGarage(); toast('✅ '+d.name+' · seviye '+(L+1),1800); }
+$('garageBtn').onclick=()=>showGarage(true); $('garageClose').onclick=()=>showGarage(false);
+addEventListener('keydown',e=>{ if(e.key==='Escape' && garageOpen){ e.preventDefault(); e.stopImmediatePropagation(); showGarage(false); } });   // oyunun Esc'i (duraklat/devam) çalışmasın
+$('pauseGarageBtn').onclick=()=>showGarage(true);
 $('soloBtn').onclick=()=>{ saveName(); audio.start(); online=false; if(settings.map==='city') startFree(); else startRace({id:'solo'+Date.now(), p:['me']}); };
 $('copyBtn').onclick=async()=>{ const url=location.origin+location.pathname+'?oda='+encodeURIComponent($('lobbyCode').textContent);
   try{ await navigator.clipboard.writeText(url); toast('Link kopyalandı ✓ Arkadaşına gönder'); }catch(e){ toast(url,6000); } };
@@ -552,7 +599,7 @@ function hud(on){ $('hud').classList.toggle('hidden',!on); $('touch').classList.
   const free=mode==='free'; $('tl').classList.toggle('hidden',free); $('street').classList.toggle('hidden',!free); $('freeBar').classList.toggle('hidden',!free); }
 $('resumeBtn').onclick=()=>setPause(false);
 $('respawnBtn').onclick=()=>{ setPause(false); respawnCool=0; respawn(); };
-function openPause(){ paused=true; show('pause');
+function openPause(){ paused=true; show('pause'); $('pauseGarageBtn').classList.toggle('hidden',!(mode==='free'&&W&&W.kind==='city'));
   $('pauseNote').textContent=online?'Oyun odadaki herkes için durdu. Hava ve saat değişikliği herkese uygulanır.':'Esc ile devam edebilirsin.'; refreshPauseSegs(); }
 function refreshPauseSegs(){
   seg('pCam',String(camMode),v=>{ camMode=+v; store.set('tp3_cam',camMode); });
@@ -560,6 +607,7 @@ function refreshPauseSegs(){
   seg('pWx',settings.weather,v=>{ store.set('tp6_wx',v); applyWeather(v); shareSet('wx',v); setupMenuSegs(); });
   seg('pGear',settings.manual?'manual':'auto',v=>{ settings.manual=v==='manual'; phys.manual=settings.manual; store.set('tp3_manual',settings.manual?'1':'0'); setupMenuSegs(); });
   seg('pSnd',audio.muted?'off':'on',v=>{ audio.setMuted(v==='off'); });
+  seg('pTraf',String(settings.traffic),v=>{ setTraffic(v); seg('trSeg',String(settings.traffic),v2=>{ setTraffic(v2); }); });
 }
 $('pauseMenuBtn').onclick=()=>{ if(online&&paused) shareSet('pz',false); paused=false; goMenu(); };
 let paused=false, pausedAt=0;
@@ -647,7 +695,7 @@ function startFree(){
   const k=Math.floor(Math.random()*8); const i=1+Math.floor(Math.random()*8);
   let sp=[{x:i*CP+30,y:k*CP+LANES[1],a:0},{x:k*CP-LANES[1],y:i*CP+30,a:Math.PI/2}][Math.random()<0.5?0:1];
   const fr=online&&friendSpot(); if(fr) sp=fr;
-  phys.reset(sp.x,sp.y,sp.a); phys.manual=settings.manual; phys.assists=settings.assists; repairModel(model); loadVehState(); phys.fuelUse=true;
+  phys.reset(sp.x,sp.y,sp.a); phys.manual=settings.manual; applyAssists(); repairModel(model); loadVehState(); phys.fuelUse=true;
   mode='free'; show(null); hud(true); camInit=false; lastModeT=performance.now();
   toast(online?`Şehirde arkadaşlarınla · Arkadaşına git (T) · ${CAM_NAMES[camMode]} (C) · Esc menü`:`Şehirde serbest sürüş · ${CAM_NAMES[camMode]} (C) · Korna (H) · Esc menü`,4500);
   if(online) net.set({...myPres(), st:'free', ready:false, raceId:null, map:net.isHost?'city':undefined});
@@ -658,7 +706,7 @@ function gridPos(slot){ const row=Math.floor(slot/2), col=slot%2; const gi=(N-6-
 function startRace(r){
   useWorld('track'); raceId=r.id; racers=r.p.slice(0,8); clearRemotes(); skids.clear(); repairCar(model);
   const me_id=online?net.myId:'me'; const g=gridPos(Math.max(0,racers.indexOf(me_id)));
-  phys.reset(g.x,g.y,g.a); phys.manual=settings.manual; phys.assists=settings.assists; phys.hint=g.i; repairModel(model); phys.fuelUse=false; phys.damage=0; phys.fuel=1;
+  phys.reset(g.x,g.y,g.a); phys.manual=settings.manual; applyAssists(); phys.hint=g.i; repairModel(model); phys.fuelUse=false; phys.damage=0; phys.fuel=1;
   Object.assign(me,{lap:0,cp:0,idx:g.i,prevIdx:g.i,fin:false,ft:0}); lastLap=0; bestLap=0; elapsed=0; resultsShown=false; lightsShown=-1;
   mode='countdown'; countStart=performance.now(); show(null); hud(true); $('lights').classList.remove('hidden');
   toast(`${CAM_NAMES[camMode]} · C ile değiştir`,2500);
@@ -989,14 +1037,14 @@ function drawCluster(){
   g.fillStyle='rgba(255,255,255,.12)'; g.beginPath(); g.roundRect(bx,by+31,90,4,2); g.fill(); g.fillStyle=dmg>60?'#ff6b5a':dmg>25?'#ffd32a':'#9ee6a8'; g.beginPath(); g.roundRect(bx,by+31,Math.max(0.01,0.9*dmg),4,2); g.fill();
 }
 function updateHud(){
-  if(frameNo%6===0){ $('wallet').classList.toggle('hidden',mode!=='free'); setText('wallet','₺ '+Math.floor(SAVE.money).toLocaleString('tr-TR')); }
+  if(frameNo%6===0){ $('wallet').classList.toggle('hidden',mode!=='free'); if(mode!=='free') $('driftMeter').classList.add('hidden'); setText('wallet','₺ '+Math.floor(SAVE.money).toLocaleString('tr-TR')); }
   if(mode!=='free'){ const st=standings(), pos=st.findIndex(x=>x.me)+1;
     setText('hLap',Math.min(me.lap+1,LAPS)+'/'+LAPS); setText('hPos',pos+'/'+st.length);
     setText('hTime',fmt(me.fin?me.ft:elapsed)); setText('hLast',fmt(lastLap)); setText('hBest',fmt(bestLap));
     setText('hCur',mode==='race'&&!me.fin?fmt(performance.now()-lapStart):'-:--.---'); }
   else if(frameNo%10===0){ { const pn=placeName(phys.x,phys.y); setText('stName',pn.name); setText('stDist',pn.area); } $('freeGo').classList.toggle('hidden',!(online&&remotes.size)); setText('freeInfo',(online?(remotes.size+1)+' oyuncu':'Tek başına')+' · '+(['Gündüz','Akşam','Gece'][['day','dusk','night'].indexOf(settings.time)])); }
   drawCluster();
-  setText('hNet',fps+' FPS'+(online?(net.isHost?' · oda kurucusu':(net.ping!=null?' · '+net.ping+' ms':'')):'')+(phys.manual?' · manuel':'')+(phys.assists?'':' · yardımsız'));
+  setText('hNet',fps+' FPS'+(online?(net.isHost?' · oda kurucusu':(net.ping!=null?' · '+net.ping+' ms':'')):'')+(phys.manual?' · manuel':'')+(phys.assists?(phys.drift?' · drift':''):' · yardımsız'));
   if(frameNo%2===0) renderMini();
 }
 
@@ -1034,7 +1082,10 @@ function freeRoamTick(dt){
   // drift money: sliding sideways at speed on tarmac pays per second, banked when the slide ends
   const sliding=phys.speed>8&&Math.abs(phys.vLat||0)>2.5&&phys.surfR===0&&phys.surfF===0;
   if(sliding){ driftT+=dt; driftPay+=dt*(20+Math.abs(phys.vLat)*4); driftGap=0; }
-  else if(driftPay>0){ driftGap+=dt; if(driftGap>0.7){ const p=Math.round(driftPay*(driftT>4?1.5:1)); if(p>=10){ SAVE.money+=p; toast('🔥 Drift '+driftT.toFixed(1)+' sn · +'+money(p),1800); } driftPay=0; driftT=0; } }
+  else if(driftPay>0){ driftGap+=dt; if(driftGap>0.7){ const p=Math.round(driftPay*(driftT>4?1.5:1)); if(p>=10){ SAVE.money+=p; const eski=SAVE.rek.drift, rek=p>eski; if(rek) SAVE.rek.drift=p; toast('🔥 Drift '+driftT.toFixed(1)+' sn · +'+money(p)+(rek&&eski>0?' · 🏆 Yeni rekor!':''),rek&&eski>0?2600:1800); } driftPay=0; driftT=0; } }
+  { const dm=$('driftMeter'), on=driftPay>0&&driftT>0.4; dm.classList.toggle('hidden',!on);
+    if(on){ const x=driftT>4; setText('dmT',driftT.toFixed(1)+' sn'); setText('dmP','+'+money(driftPay*(x?1.5:1))); setText('dmR',SAVE.rek.drift>0?'Rekor '+money(SAVE.rek.drift):''); dm.classList.toggle('x',x); } }
+  { const k=phys.kmh, id=settings.vehicle; if(k>(SAVE.rek.hiz[id]||0)) SAVE.rek.hiz[id]=k; }
   keepState={fuel:phys.fuel,damage:phys.damage};
   const s=currentService(), P=$('svcPrompt');
   if(svcBusy){ if(!s||phys.speed>1.5){ svcBusy=null; } else if(svcBusy.kind==='repair'){ svcBusy.t+=dt; if(svcBusy.t>=svcBusy.dur){ SAVE.money-=svcBusy.cost; repairModel(model); phys.damage=0; toast(svcBusy.ins?'🔧 Araç tamir edildi · paranın yetmeyen kısmını sigorta karşıladı ('+money(svcBusy.cost)+')':'🔧 Araç tamir edildi ('+money(svcBusy.cost)+')',3000); svcBusy=null; saveGame(); } }
@@ -1174,7 +1225,7 @@ function frame(t){
       const hx=phys.x,hy=phys.y,ha=phys.a; pPrev.x=hx; pPrev.y=hy; pPrev.a=ha;
       phys.step(STEP,drive,others);
       if(mode==='countdown'){ phys.x=hx; phys.y=hy; phys.a=ha; phys.vx=phys.vy=phys.yawRate=0; }
-      if(phys.impact>4){ dentCar(model,phys.impactAt.lx,phys.impactAt.lz,Math.min(3,phys.impact/8)); onCrash(phys.impactAt.lx,phys.impactAt.lz,phys.impact); audio.impact(phys.impact); shake=Math.min(1.5,shake+phys.impact*0.06); phys.impact=0; } else phys.impact=0;
+      if(phys.impact>4){ if(W.kind!=='track'){ dentCar(model,phys.impactAt.lx,phys.impactAt.lz,Math.min(3,phys.impact/8)); onCrash(phys.impactAt.lx,phys.impactAt.lz,phys.impact); } audio.impact(phys.impact); shake=Math.min(1.5,shake+phys.impact*0.06); phys.impact=0; } else phys.impact=0;
       acc-=STEP;
     }
     // misafir: trafiği host simüle eder → çarptığın araçların darbesini host'a gönder (H1)
@@ -1259,4 +1310,4 @@ addEventListener('error',e=>{ if(window.__game) hataGoster(e.message,e.filename)
 addEventListener('unhandledrejection',e=>{ if(window.__game){ const r=e.reason; hataGoster(r&&r.message||r); } });
 $('errReload').onclick=()=>{ try{ if(mode==='free') saveGame(); }catch(_){} location.reload(); };
 $('errClose').onclick=()=>$('errBar').classList.add('hidden');
-window.__game={THREE,showResults,camera,GPU,get pr(){return curPR;},quality:ULTRA?'ultra':settings.quality,get composer(){return composer;},composerBirak,phys,me,get mode(){return mode;},get world(){return W;},startFree,remotes,renderer,scene,SAVE,toggleBigMap,setWaypoint,serviceAction,onCrash,get model(){return model;},REGDBG,freeRoamTick,callTow,respawn,currentService,get waypoint(){return waypoint;},routePts,openWorld,toggleBigMap2:()=>bigMapOpen,CLOCK,saveGame,loadVehState};
+window.__game={THREE,showResults,camera,GPU,get pr(){return curPR;},quality:ULTRA?'ultra':settings.quality,get composer(){return composer;},composerBirak,phys,me,get mode(){return mode;},get world(){return W;},startFree,remotes,renderer,scene,SAVE,toggleBigMap,setWaypoint,serviceAction,onCrash,get model(){return model;},REGDBG,freeRoamTick,callTow,respawn,currentService,get waypoint(){return waypoint;},routePts,openWorld,toggleBigMap2:()=>bigMapOpen,CLOCK,saveGame,loadVehState,SPEC};
