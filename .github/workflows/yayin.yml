@@ -1,19 +1,14 @@
-# Canlı yayın: main'e her push'ta oyunu derler ve GitHub Pages'e yayınlar.
-# Çalışması için repo ayarında Pages → Source = "GitHub Actions" olmalı (geçiş günü bir kez).
-# Önce altın testler (testler.yml) koşar; biri kırmızıysa derleme ve yayın hiç başlamaz.
-# Repoya secret eklenmez; etiket için GitHub'ın her çalışmaya otomatik verdiği geçici GITHUB_TOKEN kullanılır.
-# Her başarılı yayın yayin-YYYYMMDD-HHMM etiketi alır → geri dönüş: o etiketi main'e geri almak.
+# ereenhc/nitro-sehir için yayın: main'e her push'ta oyunu derler ve GitHub Pages'e koyar.
+# Adres: https://ereenhc.github.io/nitro-sehir/ (depo adı değişirse --base da değişmeli).
+# Bir kez: depo ayarında Settings → Pages → Source = "GitHub Actions".
+# Not: Mehmet'in (53mehmetozdemir-maker/turbo-pist) altın testleri onun deposuna bağlı olduğu için burada koşmaz.
+# Çok oyunculu: TURN aracısı Mehmet'in hesabında; izinsiz kullanılmaz → yalnız STUN (çoğu ağda çalışır).
 name: yayin
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      acil_sw_kapat:
-        description: "ACİL: oyuncuların service worker'ını ve önbelleğini kaldır (sadece bir sürüm oyuncuları takılı bıraktıysa)"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -25,15 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  testler:
-    # Acil service worker kapatma (oyuncular takılı kaldıysa) testleri beklemez: acil çıkış her zaman çalışmalı
-    if: ${{ !inputs.acil_sw_kapat }}
-    uses: ./.github/workflows/testler.yml
-
   build:
-    needs: testler
-    # normal yayın: testler yeşil olmalı. Acil kapatma: testler atlanmış olabilir
-    if: ${{ !cancelled() && (needs.testler.result == 'success' || (inputs.acil_sw_kapat && needs.testler.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,12 +30,9 @@ jobs:
         with:
           node-version: '22.12.0'
       - run: npm ci --no-audit --no-fund
-      - run: npm run build
+      - run: npx vite build --base=/${{ github.event.repository.name }}/
         env:
           VITE_SURUM: ${{ github.sha }}
-          # TURN aracısı (worker/README.md). Gizli değil. Boşken oyun sadece STUN kullanır.
-          VITE_TURN_URL: https://turbo-pist-turn.53mehmetozdemir.workers.dev/ice
-          ACIL_SW_KAPAT: ${{ inputs.acil_sw_kapat && '1' || '' }}
       - run: echo "$GITHUB_SHA" > dist/surum.txt
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
@@ -64,16 +48,3 @@ jobs:
     steps:
       - id: d
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-
-  etiket:
-    needs: deploy
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Yayını etiketle
-        run: |
-          t="yayin-$(TZ=Europe/Istanbul date +%Y%m%d-%H%M)"
-          git tag "$t" "$GITHUB_SHA"
-          git push origin "$t"
