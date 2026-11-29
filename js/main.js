@@ -398,7 +398,7 @@ function aracBirak(eski){
 function setMyColor(c){ settings.color=c; model.paint.color.set(c); }
 // swap the player's car: real model, real figures
 async function setVehicle(id){
-  if(!VEHICLES[id]) return; if(phys.fuelUse){ SAVE.veh[settings.vehicle]={fuel:+(phys.fuel??1).toFixed(4),damage:+phys.damage.toFixed(1)}; store.set('tp8_save',JSON.stringify(SAVE)); } settings.vehicle=id; store.set('tp7_veh',id); renderVehicleCards();
+  if(!VEHICLES[id]) return; if(phys.fuelUse){ SAVE.veh[settings.vehicle]={fuel:+(phys.fuel??1).toFixed(4),damage:+phys.damage.toFixed(1),gb:+(phys.gbDmg||0).toFixed(1)}; store.set('tp8_save',JSON.stringify(SAVE)); } settings.vehicle=id; store.set('tp7_veh',id); renderVehicleCards();
   if(!vehicleReady(id)){ toast(VEHICLES[id].name+' yükleniyor…',1500); const ok=await loadVehicle(id); if(!ok){ toast('Araç yüklenemedi',2500); return; } if(settings.vehicle!==id) return; }
   const old=model; const nm=makeVehicleModel(id,settings.color);
   scene.remove(old.root); model=nm; scene.add(model.root); model.body.add(headSpot); model.body.add(headTarget); attachMirrors(); aracBirak(old);
@@ -706,7 +706,7 @@ function gridPos(slot){ const row=Math.floor(slot/2), col=slot%2; const gi=(N-6-
 function startRace(r){
   useWorld('track'); raceId=r.id; racers=r.p.slice(0,8); clearRemotes(); skids.clear(); repairCar(model);
   const me_id=online?net.myId:'me'; const g=gridPos(Math.max(0,racers.indexOf(me_id)));
-  phys.reset(g.x,g.y,g.a); phys.manual=settings.manual; applyAssists(); phys.hint=g.i; repairModel(model); phys.fuelUse=false; phys.damage=0; phys.fuel=1;
+  phys.reset(g.x,g.y,g.a); phys.manual=settings.manual; applyAssists(); phys.hint=g.i; repairModel(model); phys.fuelUse=false; phys.damage=0; phys.gbDmg=0; phys.fuel=1;
   Object.assign(me,{lap:0,cp:0,idx:g.i,prevIdx:g.i,fin:false,ft:0}); lastLap=0; bestLap=0; elapsed=0; resultsShown=false; lightsShown=-1;
   mode='countdown'; countStart=performance.now(); show(null); hud(true); $('lights').classList.remove('hidden');
   toast(`${CAM_NAMES[camMode]} · C ile değiştir`,2500);
@@ -1025,7 +1025,7 @@ function drawCluster(){
   // nitro + damage (left)
   const bx=12, by=150; g.textAlign='left'; g.textBaseline='alphabetic';
   // yarışta yakıt kullanılmaz (fuelUse=false): yakıt satırı gösterilmez, kutu kısalır (H7)
-  const yk=phys.fuelUse; g.fillStyle='rgba(8,10,14,.72)'; g.beginPath(); g.roundRect(bx-6,yk?by-36:by-16,104,yk?82:62,10); g.fill();
+  const yk=phys.fuelUse, gbd=Math.round(phys.gbDmg||0); g.fillStyle='rgba(8,10,14,.72)'; g.beginPath(); g.roundRect(bx-6,yk?by-36:by-16,104,(yk?82:62)+(gbd>0?18:0),10); g.fill();
   if(yk){ const f=phys.fuel??1, low=f<0.15; g.fillStyle='rgba(255,255,255,.6)'; g.font='700 9px Inter,sans-serif'; g.fillText(SPEC.ev?'ŞARJ':'YAKIT',bx,by-23);
     g.fillStyle=low?(frameNo%30<15?'#ff5a4a':'#ff9a8a'):'#e8ebef'; g.font='800 11px Inter,sans-serif'; g.textAlign='right'; g.fillText(Math.round(f*100)+'%',bx+90,by-22); g.textAlign='left';
     g.fillStyle='rgba(255,255,255,.12)'; g.beginPath(); g.roundRect(bx,by-18,90,6,3); g.fill(); g.fillStyle=low?'#ff5a4a':SPEC.ev?'#4fb3ff':'#f5b83d'; g.beginPath(); g.roundRect(bx,by-18,Math.max(0.01,90*f),6,3); g.fill(); }
@@ -1035,6 +1035,7 @@ function drawCluster(){
   const dmg=Math.round(phys.damage); g.fillStyle='rgba(255,255,255,.6)'; g.fillText('HASAR',bx,by+25);
   g.fillStyle=dmg>60?'#ff6b5a':dmg>25?'#ffd32a':'#9ee6a8'; g.font='800 13px Inter,sans-serif'; g.textAlign='right'; g.fillText(dmg+'%',bx+90,by+26);
   g.fillStyle='rgba(255,255,255,.12)'; g.beginPath(); g.roundRect(bx,by+31,90,4,2); g.fill(); g.fillStyle=dmg>60?'#ff6b5a':dmg>25?'#ffd32a':'#9ee6a8'; g.beginPath(); g.roundRect(bx,by+31,Math.max(0.01,0.9*dmg),4,2); g.fill();
+  if(gbd>0){ g.textAlign='left'; const gc=gbd>40?(frameNo%40<20?'#ff4757':'#ff8a95'):'#ffd32a'; g.font='700 9px Inter,sans-serif'; g.fillStyle='rgba(255,255,255,.6)'; g.fillText('⚙ ŞANZIMAN',bx,by+52); g.fillStyle=gc; g.font='800 11px Inter,sans-serif'; g.textAlign='right'; g.fillText(gbd+'%',bx+90,by+53); g.textAlign='left'; }
 }
 function updateHud(){
   if(frameNo%6===0){ $('wallet').classList.toggle('hidden',mode!=='free'); if(mode!=='free') $('driftMeter').classList.add('hidden'); setText('wallet','₺ '+Math.floor(SAVE.money).toLocaleString('tr-TR')); }
@@ -1049,12 +1050,12 @@ function updateHud(){
 }
 
 // ================= save game · fuel · services · damage · map =================
-function saveGame(){ if(mode==='free') SAVE.veh[settings.vehicle]={fuel:+(phys.fuel??1).toFixed(4),damage:+phys.damage.toFixed(1)}; store.set('tp8_save',JSON.stringify(SAVE)); }
+function saveGame(){ if(mode==='free') SAVE.veh[settings.vehicle]={fuel:+(phys.fuel??1).toFixed(4),damage:+phys.damage.toFixed(1),gb:+(phys.gbDmg||0).toFixed(1)}; store.set('tp8_save',JSON.stringify(SAVE)); }
 setInterval(()=>{ if(mode==='free') saveGame(); },5000); addEventListener('beforeunload',saveGame);
-function loadVehState(){ const v=SAVE.veh[settings.vehicle]||{}; phys.fuel=v.fuel??1; phys.damage=v.damage??0;
+function loadVehState(){ const v=SAVE.veh[settings.vehicle]||{}; phys.fuel=v.fuel??1; phys.damage=v.damage??0; phys.gbDmg=Math.max(0,Math.min(100,+v.gb||0));
   if(phys.damage>8){ const k=Math.min(3,phys.damage/30); dentModel(model,(SPEC.hl||2.2)*0.95,-0.4,k,SPEC.hl||2.2,SPEC.hw||0.92); if(phys.damage>30) dentModel(model,-0.3,-(SPEC.hw||0.92),k*0.8,SPEC.hl||2.2,SPEC.hw||0.92); if(phys.damage>55) breakLamps(model,1,-0.5); }
   if(phys.damage>35) crackWindscreen(model,1+Math.floor((phys.damage-35)/20)); }
-const PRICE={fuel:500,charge:180,repair:6,lamps:60,tow:100};   // full tank ₺, full battery ₺, ₺ per % damage, tow ₺
+const PRICE={fuel:500,charge:180,repair:6,gearbox:8,lamps:60,tow:100};   // full tank ₺, full battery ₺, ₺ per % damage, tow ₺
 const money=v=>'₺'+Math.round(v).toLocaleString('tr-TR');
 function onCrash(lx,lz,v){
   const st=Math.min(3,v/8); dentModel(model,lx,lz,st,SPEC.hl||2.2,SPEC.hw||0.92);
@@ -1063,11 +1064,14 @@ function onCrash(lx,lz,v){
 function drawServiceIcons(map,list){ const g=map.canvas.getContext('2d'); g.save(); g.setTransform(1,0,0,1,map.offset,map.offset);
   for(const s of list){ const st=SERVICE_STYLE[s.kind]; g.fillStyle=st.color; g.globalAlpha=0.35; g.fillRect(s.rect[0],s.rect[1],s.rect[2]-s.rect[0],s.rect[3]-s.rect[1]); g.globalAlpha=1; } g.restore(); }
 function inRect(s){ const r=s.rect; if(!r) return false; return phys.x>r[0]&&phys.x<r[2]&&phys.y>r[1]&&phys.y<r[3]; }
+const repairCost=()=>Math.ceil(phys.damage*PRICE.repair)+Math.ceil((phys.gbDmg||0)*PRICE.gearbox)+((model.lampsBroken||0)>0?PRICE.lamps:0);
+const noDamage=()=>phys.damage<0.5&&(phys.gbDmg||0)<0.5&&!(model.lampsBroken>0);
+let gbSeen=0, slipSeen=0, slipToastT=0;
 let svcBusy=null, odoAcc=0, fuelWarn=0, driftT=0, driftPay=0, driftGap=0;
 function currentService(){ if(W.kind!=='city'||!W.services) return null; return W.services.find(inRect)||null; }
 function serviceAction(){ const s=currentService(); if(!s||mode!=='free') return;
   if(phys.speed>1.5){ toast('Önce dur',1200); return; }
-  if(s.kind==='repair'){ const cost=Math.ceil(phys.damage*PRICE.repair)+((model.lampsBroken||0)>0?PRICE.lamps:0); if(phys.damage<0.5&&!(model.lampsBroken>0)){ toast('Araçta hasar yok 👍',1500); return; }
+  if(s.kind==='repair'){ const cost=repairCost(); if(noDamage()){ toast('Araçta hasar yok 👍',1500); return; }
     let pay=cost, ins=false; if(SAVE.money<cost){ pay=Math.max(0,Math.floor(SAVE.money)); ins=true; } svcBusy={kind:'repair',t:0,dur:1.5,cost:pay,ins}; }
   else { const ev=!!SPEC.ev; if((s.kind==='charge')!==ev){ toast(ev?'Bu araç elektrikli: ⚡ şarj noktasına git':'Bu araç benzinli: ⛽ pompaya git',2200); return; }
     if((phys.fuel??1)>0.995){ toast(ev?'Batarya dolu':'Depo dolu',1200); return; } svcBusy={kind:s.kind,t:0}; } }
@@ -1075,7 +1079,7 @@ function callTow(){ if(mode!=='free'||W.kind!=='city') return; const ev=!!SPEC.e
   const want=(phys.fuel??1)<=0.02?(ev?'charge':'fuel'):'repair'; const s=W.services.filter(v=>v.kind===want).sort((a,b)=>Math.hypot(a.x-phys.x,a.y-phys.y)-Math.hypot(b.x-phys.x,b.y-phys.y))[0]; if(!s) return;
   const cost=Math.min(PRICE.tow,SAVE.money); SAVE.money-=cost; phys.reset(s.x,s.y,s.a??-Math.PI/2); loadVehStateKeep(); if((phys.fuel??1)<0.1) phys.fuel=0.1;
   toast('🚚 Çekici seni '+s.name+' noktasına getirdi'+(cost?' ('+money(cost)+')':''),3000); saveGame(); }
-let keepState=null; function loadVehStateKeep(){ if(keepState){ phys.fuel=keepState.fuel; phys.damage=keepState.damage; } }
+let keepState=null; function loadVehStateKeep(){ if(keepState){ phys.fuel=keepState.fuel; phys.damage=keepState.damage; phys.gbDmg=keepState.gbDmg||0; } }
 function freeRoamTick(dt){
   // odometer: driving earns money
   const d=phys.speed*dt; SAVE.km+=d/1000; if(phys.speed>4){ odoAcc+=d*(phys.speed>25?2:1); while(odoAcc>=100){ odoAcc-=100; SAVE.money+=25; } }
@@ -1086,14 +1090,14 @@ function freeRoamTick(dt){
   { const dm=$('driftMeter'), on=driftPay>0&&driftT>0.4; dm.classList.toggle('hidden',!on);
     if(on){ const x=driftT>4; setText('dmT',driftT.toFixed(1)+' sn'); setText('dmP','+'+money(driftPay*(x?1.5:1))); setText('dmR',SAVE.rek.drift>0?'Rekor '+money(SAVE.rek.drift):''); dm.classList.toggle('x',x); } }
   { const k=phys.kmh, id=settings.vehicle; if(k>(SAVE.rek.hiz[id]||0)) SAVE.rek.hiz[id]=k; }
-  keepState={fuel:phys.fuel,damage:phys.damage};
+  keepState={fuel:phys.fuel,damage:phys.damage,gbDmg:phys.gbDmg||0};
   const s=currentService(), P=$('svcPrompt');
-  if(svcBusy){ if(!s||phys.speed>1.5){ svcBusy=null; } else if(svcBusy.kind==='repair'){ svcBusy.t+=dt; if(svcBusy.t>=svcBusy.dur){ SAVE.money-=svcBusy.cost; repairModel(model); phys.damage=0; toast(svcBusy.ins?'🔧 Araç tamir edildi · paranın yetmeyen kısmını sigorta karşıladı ('+money(svcBusy.cost)+')':'🔧 Araç tamir edildi ('+money(svcBusy.cost)+')',3000); svcBusy=null; saveGame(); } }
+  if(svcBusy){ if(!s||phys.speed>1.5){ svcBusy=null; } else if(svcBusy.kind==='repair'){ svcBusy.t+=dt; if(svcBusy.t>=svcBusy.dur){ SAVE.money-=svcBusy.cost; repairModel(model); phys.damage=0; phys.gbDmg=0; toast(svcBusy.ins?'🔧 Araç tamir edildi · paranın yetmeyen kısmını sigorta karşıladı ('+money(svcBusy.cost)+')':'🔧 Araç tamir edildi ('+money(svcBusy.cost)+')',3000); svcBusy=null; saveGame(); } }
     else { const ev=svcBusy.kind==='charge', rate=ev?0.08:0.2, price=ev?PRICE.charge:PRICE.fuel; const add=Math.min(rate*dt,1-phys.fuel), cost=add*price;
       if(SAVE.money<cost){ toast('Para bitti',1500); svcBusy=null; } else { phys.fuel+=add; SAVE.money-=cost; svcBusy.spent=(svcBusy.spent||0)+cost; if(phys.fuel>=0.999){ phys.fuel=1; toast((ev?'⚡ Şarj tamam':'⛽ Depo doldu')+' ('+money(svcBusy.spent)+')',2500); svcBusy=null; saveGame(); } } } }
   if(s){ P.classList.remove('hidden'); const st=SERVICE_STYLE[s.kind]; let html=`<div>${st.icon} <b>${s.name}</b></div>`;
     if(svcBusy){ const pr=svcBusy.kind==='repair'?svcBusy.t/svcBusy.dur:phys.fuel; html+=`<div>${svcBusy.kind==='repair'?'Tamir ediliyor…':svcBusy.kind==='charge'?'Şarj oluyor… '+Math.round(phys.fuel*100)+'%':'Yakıt dolduruluyor… '+Math.round(phys.fuel*100)+'%'}</div><div class="bar"><i style="width:${Math.round(pr*100)}%"></i></div>`; }
-    else if(s.kind==='repair'){ const cost=Math.ceil(phys.damage*PRICE.repair)+((model.lampsBroken||0)>0?PRICE.lamps:0); html+=phys.damage<0.5&&!(model.lampsBroken>0)?'<div>Araçta hasar yok</div>':`<div>Hasar %${Math.round(phys.damage)} · Tamir: <b>${money(cost)}</b>${SAVE.money<cost?' · <span style="color:#9ee6a8">eksiğini sigorta öder</span>':''}</div><button class="sec" id="svcGo">🔧 Tamir et (F)</button>`; }
+    else if(s.kind==='repair'){ const cost=repairCost(); html+=noDamage()?'<div>Araçta hasar yok</div>':`<div>Hasar %${Math.round(phys.damage)}${(phys.gbDmg||0)>=0.5?' · Şanzıman %'+Math.round(phys.gbDmg):''} · Tamir: <b>${money(cost)}</b>${SAVE.money<cost?' · <span style="color:#9ee6a8">eksiğini sigorta öder</span>':''}</div><button class="sec" id="svcGo">🔧 Tamir et (F)</button>`; }
     else { const ev=!!SPEC.ev, ok=(s.kind==='charge')===ev; const need=(1-(phys.fuel??1))*(ev?PRICE.charge:PRICE.fuel);
       html+=ok&&(phys.fuel??1)>0.995?`<div>${ev?'Batarya dolu ✓':'Depo dolu ✓'}</div>`:ok?`<div>${ev?'Batarya':'Depo'} %${Math.round((phys.fuel??1)*100)} · Doldurmak: <b>${money(need)}</b></div><button class="sec" id="svcGo">${ev?'⚡ Şarj et':'⛽ Yakıt al'} (F)</button>`:`<div>${ev?'Bu araç elektrikli — ⚡ şarj noktasına git':'Bu araç benzinli — ⛽ pompaya git'}</div>`; }
     if(phys.speed>1.5&&!svcBusy) html+='<div style="opacity:.7;font-size:12px;margin-top:4px">Durunca işlem yapabilirsin</div>';
@@ -1255,6 +1259,10 @@ function frame(t){
     const dist=Math.hypot(r.x-phys.x,r.y-phys.y); audio.horn(id,r.hn&&dist<150,Math.max(0.05,1-dist/150));
   }
   { const gy=model.gY||0; sun.position.set(phys.x+sunDir.x*200, sunDir.y*200+gy, phys.y+sunDir.z*200); sun.target.position.set(phys.x,gy,phys.y); }
+  if((phys.gbEvent||0)!==gbSeen){ gbSeen=phys.gbEvent||0; audio.grind(Math.min(1.4,0.5+(phys.gbHit||0)/40)); shake=Math.min(1.5,shake+0.5); if(navigator.vibrate) navigator.vibrate(120);
+    toast('⚙️ Şanzıman zorlandı! Hasar +%'+Math.max(1,Math.round(phys.gbHit||0))+' · toplam %'+Math.round(phys.gbDmg)+(phys.gbDmg>=40?' · Tamirciye git 🔧':''),3000); }
+  if((phys.slipEvent||0)!==slipSeen){ slipSeen=phys.slipEvent||0; audio.grind(0.45); if(performance.now()>slipToastT){ slipToastT=performance.now()+15000; toast('⚙️ Vites boşa kaçtı · şanzıman hasarlı, tamirciye git 🔧',2600); } }
+  audio.inside=camMode===1;
   audio.update(phys,fdt,driving&&!paused&&(phys.fuel>0||SPEC.ev));
   updateCamera(fdt);
   updateBackfire(fdt); smoke.update(fdt,renderer.domElement.height); skids.update(); updateRain(fdt); if(frameNo%2===0) updateStreaks();

@@ -61,7 +61,17 @@ export class CarAudio {
     this.oscs=[['sawtooth',1,0.42],['square',0.5,0.32],['sawtooth',2,0.2],['triangle',0.25,0.28],['sine',3,0.06]].map(([type,mul,g])=>{ const o=c.createOscillator(); o.type=type; const gg=c.createGain(); gg.gain.value=g; o.connect(gg); gg.connect(shaper); o.start(); return {o,mul,gg,base:g}; });
     // slow wobble = uneven V8 firing ("burble")
     this.lfo=c.createOscillator(); this.lfo.frequency.value=7; this.lfoG=c.createGain(); this.lfoG.gain.value=0; this.lfo.connect(this.lfoG); this.lfo.start();
-    shaper.connect(this.engLP); this.engLP.connect(this.eng); this.eng.connect(this.out);
+    // egzoz gövdesi: susturucunun tok gürlemesi (~95 Hz) + borunun sert "rasp"ı (~1,6 kHz)
+    this.exBody=c.createBiquadFilter(); this.exBody.type='peaking'; this.exBody.frequency.value=95; this.exBody.Q.value=0.9; this.exBody.gain.value=5;
+    this.exRasp=c.createBiquadFilter(); this.exRasp.type='peaking'; this.exRasp.frequency.value=1600; this.exRasp.Q.value=1.2; this.exRasp.gain.value=0;
+    // kabin: iç kamerada egzoz arkadan, kaportanın içinden gelir → tiz kısılır, bas kalır
+    this.cab=c.createBiquadFilter(); this.cab.type='lowpass'; this.cab.frequency.value=18000; this.cab.Q.value=0.5;
+    this.exBody.connect(this.exRasp); this.exRasp.connect(this.cab); this.cab.connect(this.out);
+    // yansıma: egzoz sesi yoldan ve yakındaki duvarlardan kısa gecikmeyle geri gelir (sese "yer" verir)
+    this.refl=c.createDelay(0.1); this.refl.delayTime.value=0.021; this.reflLP=c.createBiquadFilter(); this.reflLP.type='lowpass'; this.reflLP.frequency.value=2400;
+    this.reflG=c.createGain(); this.reflG.gain.value=0.16; this.cab.connect(this.refl); this.refl.connect(this.reflLP); this.reflLP.connect(this.reflG); this.reflG.connect(this.out);
+    this.engBus=this.exBody;
+    shaper.connect(this.engLP); this.engLP.connect(this.eng); this.eng.connect(this.engBus);
     // noise source
     const buf=c.createBuffer(1,c.sampleRate*2,c.sampleRate), d=buf.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
     const noise=()=>{ const s=c.createBufferSource(); s.buffer=buf; s.loop=true; s.start(); return s; };
@@ -73,10 +83,11 @@ export class CarAudio {
     this.noiseBuf=buf;
     this.lfoG.connect(this.eng.gain);
     this.exhaust=chain('bandpass',420,1.2);    // exhaust roar
+    this.exhaust.g.disconnect(); this.exhaust.g.connect(this.engBus);   // egzoz uğultusu da egzoz zincirinden geçer
     this.rain=chain('highpass',2500,0.4); this.spray=chain('bandpass',1800,0.8);
     this.lastThr=0; this.popCool=0; this.lastGear=1;
     if(c.audioWorklet){ const url=URL.createObjectURL(new Blob([WORKLET],{type:'application/javascript'}));
-      c.audioWorklet.addModule(url).then(()=>{ this.wk=new AudioWorkletNode(c,'engine-proc',{numberOfInputs:0,outputChannelCount:[1],processorOptions:VOICES.v8}); this.wkG=c.createGain(); this.wkG.gain.value=1; this.wk.connect(this.wkG); this.wkG.connect(this.out); this.wkVoice=null; }).catch(e=>console.warn('engine worklet',e)); }
+      c.audioWorklet.addModule(url).then(()=>{ this.wk=new AudioWorkletNode(c,'engine-proc',{numberOfInputs:0,outputChannelCount:[1],processorOptions:VOICES.v8}); this.wkG=c.createGain(); this.wkG.gain.value=1; this.wk.connect(this.wkG); this.wkG.connect(this.engBus); this.wkVoice=null; }).catch(e=>console.warn('engine worklet',e)); }
   }
   setMuted(m){ this.muted=m; if(this.master) this.master.gain.setTargetAtTime(m?0:0.55,this.ctx.currentTime,0.05); }
   update(car,dt,active){
@@ -114,9 +125,14 @@ export class CarAudio {
     if(car.gear!==this.lastGear && car.gear>this.lastGear && thr>0.5) this.pop(0.35); this.lastGear=car.gear;
     // rev limiter: every ignition cut = a sharp bark and a dip in the engine note
     if(car.cutEvent && car.cutEvent!==this.lastCut){ this.lastCut=car.cutEvent; this.pop(0.85); if(!this.wk){ this.eng.gain.cancelScheduledValues(t); this.eng.gain.setValueAtTime(0.05,t); this.eng.gain.linearRampToValueAtTime(0.32,t+0.05); } }
+    // egzoz karakteri: tam gazda boru sertleşir (rasp), gaz kesince tok gürleme öne çıkar
+    this.exRasp.gain.setTargetAtTime(pr.kind==='diesel'?0:4*load,t,0.08); this.exBody.gain.setTargetAtTime(pr.kind==='diesel'?3:4+3*(1-load)*Math.min(1,car.rpm/3000),t,0.1);
+    // gaz kesik + yüksek devir: egzozda ara ara patlama/çıtırtı (yakıt egzozda yanar) — dizelde olmaz
+    if(pr.kind!=='diesel' && thr<0.08 && car.rpm>2800 && car.speed>4 && !(this.popBurst>0) && this.popCool<=0 && Math.random()<dt*(2+6*Math.min(1,(car.rpm-2800)/4000))){ this.pop(0.18+Math.random()*0.25); this.popCool=0.04+Math.random()*0.12; }
     this._tail(car,dt,t);
   }
   _tail(car,dt,t){
+    if(this.cab){ this.cab.frequency.setTargetAtTime(this.inside?1500:18000,t,0.15); this.reflG.gain.setTargetAtTime(this.inside?0.05:0.16,t,0.2); }
     // rain & wet tyre spray
     this.rain.g.gain.setTargetAtTime(this.wet?0.09:0,t,0.3); this.spray.g.gain.setTargetAtTime(this.wet?Math.min(0.22,car.speed*0.006):0,t,0.1);
     const slip=Math.max(Math.abs(car.slipR)-0.09,Math.abs(car.slipF)-0.12,0)*4 + car.spinR + (car.hand&&car.speed>3?0.6:0);
@@ -139,7 +155,17 @@ export class CarAudio {
   blowoff(){ if(!this.ctx) return; const c=this.ctx,t=c.currentTime; const s=c.createBufferSource(); s.buffer=this.noiseBuf; const f=c.createBiquadFilter(); f.type='highpass'; f.frequency.value=2500; const g=c.createGain(); g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.18,t+0.02); g.gain.exponentialRampToValueAtTime(0.0001,t+0.45); s.connect(f); f.connect(g); g.connect(this.out); s.start(t,Math.random()); s.stop(t+0.5); }
   pop(v){ if(this.onPop) this.onPop(v); if(!this.ctx) return; const c=this.ctx,t=c.currentTime; const s=c.createBufferSource(); s.buffer=this.noiseBuf; const f=c.createBiquadFilter(); f.type='bandpass'; f.frequency.value=300+Math.random()*500; f.Q.value=0.8;
     const g=c.createGain(); g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.5*v,t+0.004); g.gain.exponentialRampToValueAtTime(0.0001,t+0.07+Math.random()*0.05);
-    s.connect(f); f.connect(g); g.connect(this.out); s.start(t,Math.random()*1.5); s.stop(t+0.2); }
+    s.connect(f); f.connect(g); g.connect(this.engBus||this.out); s.start(t,Math.random()*1.5); s.stop(t+0.2);
+    if(v>0.3){ const o=c.createOscillator(), og=c.createGain(); o.type='sine'; o.frequency.setValueAtTime(85+Math.random()*25,t); o.frequency.exponentialRampToValueAtTime(45,t+0.08); og.gain.setValueAtTime(0.0001,t); og.gain.exponentialRampToValueAtTime(0.35*v,t+0.005); og.gain.exponentialRampToValueAtTime(0.0001,t+0.1); o.connect(og); og.connect(this.engBus||this.out); o.start(t); o.stop(t+0.12); } }
+  // şanzıman dişlisi sürtme sesi ("krrrk"): metal tıkırtısı, dişler birbirine çarptıkça kesik kesik
+  grind(v=1){ if(!this.ctx) return; const c=this.ctx,t=c.currentTime,d=0.25+0.35*Math.min(1,v);
+    const s=c.createBufferSource(); s.buffer=this.noiseBuf; const f1=c.createBiquadFilter(); f1.type='bandpass'; f1.frequency.value=2600; f1.Q.value=2.5;
+    const f2=c.createBiquadFilter(); f2.type='bandpass'; f2.frequency.value=5200; f2.Q.value=4;
+    const g=c.createGain(); g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.32*v,t+0.01); g.gain.setValueAtTime(0.32*v,t+d*0.6); g.gain.exponentialRampToValueAtTime(0.0001,t+d);
+    const am=c.createGain(); am.gain.value=0.5; const lfo=c.createOscillator(); lfo.type='square'; lfo.frequency.setValueAtTime(55,t); lfo.frequency.linearRampToValueAtTime(30,t+d); const lg=c.createGain(); lg.gain.value=0.5; lfo.connect(lg); lg.connect(am.gain);
+    s.connect(f1); s.connect(f2); f1.connect(am); f2.connect(am); am.connect(g); g.connect(this.out); s.start(t,Math.random()); lfo.start(t); s.stop(t+d+0.05); lfo.stop(t+d+0.05);
+    // motor bir an bağırır
+    this.pop(0.5*v); }
   beep(high){ if(!this.ctx) return; const c=this.ctx,t=c.currentTime,o=c.createOscillator(),g=c.createGain(); o.type='square'; o.frequency.value=high?880:440;
     g.gain.setValueAtTime(0.18,t); g.gain.exponentialRampToValueAtTime(0.001,t+(high?0.6:0.25)); o.connect(g); g.connect(this.out); o.start(t); o.stop(t+0.7); }
   horn(id,on,vol=1,pitch=1){

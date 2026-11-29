@@ -123,3 +123,15 @@ Not: `npm run dev` artık http://localhost:5173/ adresinde açılır (eskiden /t
 | 20.6 | Normal = eskisi | şehir 50 + otoyol 30 aynı (ortak rastgele dizi korunur); yeni araçlar `all()` listesinin sonunda |
 | 20.7 | Açılan araç oyuncunun üstünde belirmez | oyuncuya < 35 m ise bekler |
 | 20.8 | Çok oyunculu | trafiği oda kurucusu belirler; kapalı araçlar (−30000) misafirde görünmez; eski sürüm misafir onları dünya dışında çizer |
+
+## 21. Şanzıman hasarı + egzoz sesi — 2026-11-30
+| No | Özellik | Ölçüm / kanıt |
+|---|---|---|
+| 21.1 | Manuelde motorun dönemeyeceği düşük vitese atmak şanzımana hasar verir (`physics.js` `GB_OVER=1.02`, `GB_K=110`) | 100 km/s'de 1. vites: Civic %77, 911 GT3 %42, 458 %16; F40 ve GSX-R'nin 1. vitesi 100'e çıktığı için %0; 130 km/s'de hepsi hasar alır |
+| 21.2 | Hasarlı şanzıman: vites geçişi yavaşlar (×1+hasar/50), %40 üstü ara sıra vites boşa kaçar (0,35 sn çekiş yok) | %100'de 25 sn tam gazda 5–8 kaçma; 0-100 en çok +0,9 sn |
+| 21.3 | Sağlam şanzımanda sürüş birebir eski | 7 araç × oto/manuel: 14/14 aynı |
+| 21.4 | Göstergede "⚙ ŞANZIMAN %X" satırı; "Şanzıman zorlandı" / "Vites boşa kaçtı" uyarıları, dişli sesi | masaüstü + yatay telefon ekran görüntüsü |
+| 21.5 | Tamirci şanzımanı da onarır (₺8 / %); panelde ayrı yazar | %10 kaporta + %50 şanzıman = ₺460, tamirden sonra ikisi 0 |
+| 21.6 | Kayıt: araç başına `veh.<araç>.gb` | 33,3 kaydedildi → geri yüklendi |
+| 21.7 | Pist yarışında şanzıman hasar almaz, yarış başında 0 | pist: %0, şehir: %77 |
+| 21.8 | Egzoz sesi: susturucu bası, tam gazda sert boru sesi, gaz kesince çıtırtı/patlama (dizel hariç), patlamada alçak "güm", yol/duvar yansıması, kokpit kamerasında boğuk ses | sayfa hatasız; ses kulakla denenmedi |

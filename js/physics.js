@@ -23,21 +23,27 @@ export const OPTS = { forceSurface: null, wet: false };
 const pac = (s,B) => Math.sin(P.C*Math.atan(B*s));
 const CUT = () => !P.ev;
 
+const GB_OVER = 1.02, GB_K = 110;   // şanzıman: motoru devir sınırının %2 üstüne zorlayan vites hasar verir; fazlalığın her %1'i ≈ %1,1 hasar
 export class Car {
   constructor(){ this.reset(0,0,0); this.manual=false; this.assists=true; }
   reset(x,y,a){
-    const keep=this.fuelUse? {fuel:this.fuel??1,damage:this.damage??0}:null;
+    const keep=this.fuelUse? {fuel:this.fuel??1,damage:this.damage??0,gbDmg:this.gbDmg??0}:null;
     Object.assign(this,{ x,y,a, vx:0, vy:0, yawRate:0, steer:0, gear:1, rpm:P.idle, shiftT:0, clutch:1,
       throttle:0, brake:0, hand:0, axPrev:0, ayPrev:0, nitro:1, nitroOn:false, damage:0, fuel:1, odo:0, hint:-1,
       wheelSpin:[0,0,0,0], wheelAng:[0,0,0,0], slipF:0, slipR:0, spinR:0, surfF:0, surfR:0, lat:0,
-      impact:0, impactAt:null, scrape:0, bump:0, bumpV:0, hitV:0, kerb:0, speed:0, vLong:0, vLat:0, pitch:0, rollA:0, reversing:false });
+      gbDmg:0, slipT:0, impact:0, impactAt:null, scrape:0, bump:0, bumpV:0, hitV:0, kerb:0, speed:0, vLong:0, vLat:0, pitch:0, rollA:0, reversing:false });
     if(keep) Object.assign(this,keep);
   }
   get kmh(){ return Math.round(Math.abs(this.vLong)*3.6); }
   gearLabel(){ if(P.ev) return this.reversing ? 'R' : (this.speed<0.5 && this.throttle===0 ? 'P' : 'D'); return this.reversing ? 'R' : (this.speed<0.5 && this.throttle===0 && this.gear===1 ? 'N' : String(this.gear)); }
   shift(d){ if(this.reversing) { if(d>0){ this.reversing=false; this.gear=1; } return; }
     const g=this.gear+d; if(g<1 && Math.abs(this.vLong)<2){ this.reversing=true; return; } if(P.ev) return;
-    if(g>=1 && g<=P.gears.length && this.shiftT<=0){ this.gear=g; this.shiftT=P.shiftTime; this.cutsInGear=0; } }
+    if(g>=1 && g<=P.gears.length && this.shiftT<=0){
+      // şanzıman hasarı: hızlıyken motorun dönemeyeceği kadar düşük vitese atmak (ör. 100 km/s'de 1. vites) dişlileri zorlar
+      if(d<0 && !this.world?.noDamage){ const over=Math.abs(this.vLong)/P.r*60/(2*Math.PI)*P.gears[g-1]*P.final/P.redline;
+        if(over>GB_OVER){ const add=Math.min(100,(over-GB_OVER)*GB_K); this.gbDmg=Math.min(100,(this.gbDmg||0)+add); this.gbHit=add; this.gbEvent=(this.gbEvent||0)+1; } }
+      this.gear=g; this.shiftT=P.shiftTime*this.gbK(); this.cutsInGear=0; } }
+  gbK(){ return 1+(this.gbDmg||0)/50; }   // hasarlı şanzıman: vites geçişi yavaşlar (%100'de 3 kat)
 
   step(dt, inp, others){
     const ca=Math.cos(this.a), sa=Math.sin(this.a);
@@ -99,9 +105,12 @@ export class Car {
       // full throttle: hold the gear until the engine bounces off the limiter (like a real flat-out shift); part throttle: shift earlier
       const atLim = thr>0.85 && !P.ev && CUT() && (this.cutsInGear||0)>=2;
       const upAt = thr>0.85 && !P.ev ? Infinity : P.shiftUp*(0.72+0.28*thr);
-      if((rpm>upAt || atLim) && this.gear<P.gears.length && thr>0.2){ this.gear++; this.shiftT=P.shiftTime; this.cutsInGear=0; }
-      else if(this.gear>1){ const lower=wheelRpm*P.gears[this.gear-2]*P.final; if(rpm<P.shiftDown && lower<P.shiftUp-500){ this.gear--; this.shiftT=P.shiftTime*0.7; this.cutsInGear=0; } }
+      if((rpm>upAt || atLim) && this.gear<P.gears.length && thr>0.2){ this.gear++; this.shiftT=P.shiftTime*this.gbK(); this.cutsInGear=0; }
+      else if(this.gear>1){ const lower=wheelRpm*P.gears[this.gear-2]*P.final; if(rpm<P.shiftDown && lower<P.shiftUp-500){ this.gear--; this.shiftT=P.shiftTime*0.7*this.gbK(); this.cutsInGear=0; } }
     }
+    this.slipT=Math.max(0,(this.slipT||0)-dt);
+    if((this.gbDmg||0)>40 && !P.ev && !this.reversing && thr>0.3 && this.shiftT<=0 && this.slipT<=0 && Math.random()<dt*0.3*(this.gbDmg-40)/60){ this.slipT=0.35; this.slipEvent=(this.slipEvent||0)+1; }
+    if(this.slipT>0) rpm=Math.min(P.redline, rpm+thr*1800);   // vites boşa kaçtı: motor boşta bağırır
     // free-revving at standstill / clutch slip in 1st
     if(!P.ev && wheelRpm*ratio<P.idle+600) rpm = rpm + (P.idle+thr*3500 - rpm)*0.5;
     if(this.burnout) rpm = P.idle+thr*(P.redline+200-P.idle);                      // wheels spinning: engine revs freely onto the limiter
@@ -129,7 +138,7 @@ export class Car {
     if(this.reversing && Math.abs(vLong)*3.6>=(P.ev?30:45)) Te=Math.min(Te,0);   // reverse speed limit   // electronic top-speed limiter
     if(P.ev) Te -= (1-thr)*P.regen*Math.min(1,Math.abs(vLong)/3);   // regenerative braking when you lift
     else Te -= (1-thr)*45*(this.rpm/7000)*Math.min(1,Math.abs(vLong)/3);   // engine braking (fades out at walking pace, so a car never creeps backwards at idle)
-    let Fdrive = (this.shiftT>0||this.launch) ? 0 : Te*ratio*P.eff/P.r;
+    let Fdrive = (this.shiftT>0||this.launch||this.slipT>0) ? 0 : Te*ratio*P.eff/P.r;
     if(this.reversing) Fdrive=-Fdrive;
 
     // ---- loads with longitudinal & lateral transfer ----
