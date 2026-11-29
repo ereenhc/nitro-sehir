@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Nitro Şehir 3D</title>
+<link rel="icon" href="favicon.svg"  type="image/svg+xml">
+<link rel="icon" href="favicon-32.png"  sizes="32x32" type="image/png">
+<link rel="apple-touch-icon"  href="apple-touch-icon.png">
+<link rel="manifest"  href="manifest.webmanifest">
+<meta name="theme-color" content="#07090d">
+<script>
+// Açılış bekçisi + acil çıkış (oyun kodundan bağımsız; HTML her zaman ağdan geldiği için hep güncel).
+// - ?sifirla → sifirla.html (service worker'ı kaldırır, bu kapsamın önbelleğini siler; kayıtlar kalır).
+// - Sayfa service worker'dan geliyorsa ve oyun açılamazsa (hata, ya da oyun kodu 45 sn'de hiç ÇALIŞMAYA BAŞLAMADIYSA):
+//   bu oturumda BİR kez önbelleği temizleyip yeniden yükler. Yine olmazsa yükleme ekranında "Temiz yükle" düğmesi çıkar.
+//   Kod çalışmaya başladıysa yavaş açılış bozukluk sayılmaz (yavaş cihazda önbellek silinip her şey baştan inmesin, H23).
+//   Çevrimdışıyken önbellek hiç silinmez (silinirse oyun açılamaz).
+(function(){
+  var kapsam=new URL('./',location.href), onek='tp|'+kapsam.pathname+'|';
+  if(/[?&]sifirla(=|&|$)/.test(location.search)){ location.replace(kapsam.href+'sifirla.html'); return; }
+  function temizle(){ var is=[];
+    if('serviceWorker' in navigator) is.push(navigator.serviceWorker.getRegistration(kapsam.href).then(function(r){ if(r&&r.scope===kapsam.href) return r.unregister(); }));
+    if(window.caches) is.push(caches.keys().then(function(ks){ return Promise.all(ks.filter(function(a){ return a.indexOf(onek)===0; }).map(function(a){ return caches.delete(a); })); }));
+    return Promise.all(is).catch(function(){}); }
+  window.__tpTemizYukle=function(){ temizle().then(function(){ try{ sessionStorage.removeItem('tp_kurtarma'); }catch(e){} location.replace(kapsam.href); }); };
+  var denetli=!!(navigator.serviceWorker&&navigator.serviceWorker.controller);
+  window.__tpAcilisHatasi=function(neden){
+    if(window.__game||!denetli) return false;
+    if(navigator.onLine===false){ console.warn('Açılış başarısız ('+neden+'), çevrimdışı: önbellek korunuyor'); return false; }
+    var once=null; try{ once=sessionStorage.getItem('tp_kurtarma'); }catch(e){}
+    if(once) return false;
+    try{ sessionStorage.setItem('tp_kurtarma',String(neden||'1')); }catch(e){}
+    console.warn('Açılış başarısız ('+neden+'): önbellek temizlenip yeniden yükleniyor');
+    temizle().then(function(){ location.reload(); }); return true; };
+  if(denetli){
+    // __tpKodBasladi: js/main.js'in ilk satırı (bütün modülleri yüklenip çalışmaya başladı). __tpBekciMs: yalnız testler için
+    setTimeout(function(){ if(!window.__tpKodBasladi) window.__tpAcilisHatasi('zaman aşımı'); },window.__tpBekciMs||45000);
+    window.addEventListener('error',function(e){ window.__tpAcilisHatasi('hata: '+(e&&e.message)); });
+  }
+})();
+</script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:#9fc3e0;font-family:Inter,system-ui,sans-serif;color:#fff;touch-action:none;-webkit-user-select:none;user-select:none}
+canvas#c{position:fixed;inset:0;display:block}
+.hidden{display:none!important}
+.panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(440px,92vw);max-height:94vh;overflow:auto;background:rgba(12,14,20,.84);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.12);border-radius:20px;padding:24px 24px;box-shadow:0 20px 60px rgba(0,0,0,.45);z-index:5}
+#menu{left:auto;right:4vw;transform:translateY(-50%)}
+@media (max-width:820px){ #menu{right:auto;left:50%;transform:translate(-50%,-50%)} }
+h1{font-family:Bungee,Inter,sans-serif;font-weight:400;font-size:38px;line-height:1;letter-spacing:1px;text-align:center;background:linear-gradient(90deg,#ffd32a,#ff4757);-webkit-background-clip:text;background-clip:text;color:transparent}
+h1 small{font-size:18px;vertical-align:top;margin-left:4px}
+.sub{text-align:center;opacity:.72;font-size:14px;margin:8px 0 14px}
+label{display:block;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;opacity:.62;margin:12px 0 6px}
+input[type=text]{width:100%;padding:11px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#fff;font:600 16px Inter,sans-serif;outline:none}
+input[type=text]:focus{border-color:#ffd32a}
+.row{display:flex;gap:8px;align-items:center}
+.swatches{display:flex;gap:9px;flex-wrap:wrap}
+.sw{width:32px;height:32px;border-radius:50%;border:3px solid transparent;cursor:pointer;box-shadow:inset 0 0 0 2px rgba(0,0,0,.25)}
+.sw.on{border-color:#fff;transform:scale(1.1)}
+.seg{display:flex;background:rgba(255,255,255,.07);border-radius:10px;padding:3px;gap:3px}
+.seg button{flex:1;background:transparent;color:#fff;padding:8px 6px;font-size:13px;border-radius:8px}
+.seg button.on{background:#ffd32a;color:#111}
+.cols{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+#menu .cols{grid-template-columns:1fr 1fr;gap:0 8px}
+#menu .cols>div:first-child,#menu .cols>div:has(#trSeg){grid-column:1/-1}
+#menu .seg button{white-space:nowrap;min-width:0}
+#menu #aSeg button{padding-left:3px;padding-right:3px}   /* 3 seçenek (Açık/Drift/Kapalı) dar telefonda da sığsın */
+.cols2{display:grid;grid-template-columns:1fr 1.3fr;gap:8px}
+#street{position:absolute;left:16px;bottom:34px;text-shadow:0 2px 6px rgba(0,0,0,.8)}
+#stName{font-family:Bungee,sans-serif;font-size:24px;line-height:1.1}
+#stDist{font-size:13px;opacity:.85;font-weight:600}
+#freeBar{position:absolute;top:12px;left:12px;display:flex;gap:8px;align-items:center;pointer-events:auto}
+#freeBar button{padding:8px 12px;font-size:13px}
+#freeInfo{font-size:12px;opacity:.85}
+#mini{border-radius:50%}
+#mini.sq{border-radius:14px}
+button{cursor:pointer;border:0;border-radius:12px;padding:13px 16px;font:800 15px Inter,sans-serif;color:#111;background:#ffd32a;transition:transform .08s,filter .15s}
+button:hover{filter:brightness(1.08)}button:active{transform:scale(.97)}
+button.sec{background:rgba(255,255,255,.1);color:#fff}
+button.go{background:#2ed573}
+button.upd{background:#1e90ff;color:#fff}
+#errBar{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:8;display:flex;gap:10px;align-items:center;max-width:min(760px,94vw);padding:10px 12px 10px 16px;border-radius:14px;background:rgba(40,16,12,.92);border:1px solid rgba(255,120,90,.45);font-size:13px;line-height:1.35;zoom:var(--up)}
+#errBar button{padding:8px 12px;font-size:13px;white-space:nowrap}
+button:disabled{opacity:.4;cursor:not-allowed}
+.btns{display:flex;flex-direction:column;gap:10px;margin-top:18px}
+.note{font-size:12.5px;opacity:.72;margin-top:12px;line-height:1.45;text-align:center}
+.warn{color:#ffb8a0}
+.code{font-family:Bungee,monospace;font-size:34px;letter-spacing:6px;text-align:center;color:#ffd32a;margin:4px 0 2px}
+.plist{list-style:none;margin-top:14px;display:flex;flex-direction:column;gap:8px}
+.plist li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.06);font-weight:600}
+.dot{width:14px;height:14px;border-radius:50%;flex:none;box-shadow:0 0 0 2px rgba(0,0,0,.3)}
+.plist .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{font-size:12px;padding:3px 8px;border-radius:99px;background:rgba(255,255,255,.1);white-space:nowrap}
+.tag.ok{background:#2ed573;color:#06210f}
+.rk{font-family:Bungee,sans-serif;width:26px;text-align:center}
+details{margin-top:12px;font-size:13px}
+summary{cursor:pointer;opacity:.75;font-weight:600}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;font-size:12.5px;opacity:.8;margin-top:10px}
+kbd{font:600 11px Inter;background:rgba(255,255,255,.14);border-radius:5px;padding:2px 6px;margin-right:2px}
+/* HUD */
+#hud{position:fixed;inset:0;pointer-events:none;z-index:3}
+.box{background:rgba(8,10,14,.62);backdrop-filter:blur(4px);border-radius:14px;padding:10px 14px}
+#tl{position:absolute;top:12px;left:12px}
+.trow{display:flex;gap:18px}
+.hv{font-family:Bungee,sans-serif;font-size:22px;line-height:1.05}
+.hs{font-family:Bungee,sans-serif;font-size:14px;line-height:1.2}
+.hl{font-size:10px;text-transform:uppercase;letter-spacing:.1em;opacity:.6}
+.laps{margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.1)}
+#hBest{color:#d58cff}
+#mini{position:absolute;top:12px;right:12px}
+
+.vgrid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:4px}
+.vcard{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:8px 10px;border-radius:10px;border:1.5px solid rgba(255,255,255,.08);background:rgba(255,255,255,.04);color:#e8ebef;cursor:pointer;font:inherit}
+.vcard b{font-size:12.5px;font-weight:800}
+.vcard span{font-size:10px;opacity:.6;line-height:1.25}
+.vcard.on{border-color:#ffd32a;background:rgba(255,211,42,.1)}
+#garageBtn{width:100%;margin-top:6px;min-height:44px;padding:10px 14px;font-size:14px}
+#gMoney{font-family:Bungee,Inter,sans-serif;font-weight:400;color:#ffd32a}
+.glist{display:flex;flex-direction:column;gap:10px}
+.gitem{padding:12px;border-radius:12px;background:rgba(255,255,255,.05);border:1.5px solid rgba(255,255,255,.08)}
+.gitem .gh{display:flex;align-items:center;gap:8px;font-weight:800;font-size:14px}
+.gitem .gh span{flex:1;min-width:0}
+.pips{display:flex;gap:4px;flex:0 0 auto}.pips i{width:18px;height:8px;border-radius:4px;background:rgba(255,255,255,.15)}.pips i.on{background:#ffd32a}
+.gitem p{font-size:12px;color:rgba(232,235,239,.7);margin:6px 0 10px;line-height:1.4}
+.gitem .gfx{display:block;font-style:normal;font-weight:600;color:#ffd32a;margin-top:3px}
+#driftMeter{position:absolute;left:50%;top:22vh;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 16px;border-radius:12px;background:rgba(8,10,14,.7);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.12);pointer-events:none;zoom:var(--ui)}
+#driftMeter .dl{font:800 11px Inter,sans-serif;letter-spacing:.08em;color:rgba(232,235,239,.75)}
+#driftMeter .dl b{display:none;margin-left:4px;padding:1px 5px;border-radius:4px;background:#2ed573;color:#07090d}
+#driftMeter.x .dl b{display:inline-block}
+#dmP{font:400 24px Bungee,Inter,sans-serif;color:#ffd32a;line-height:1.1}
+#dmT{font:600 12px Inter,sans-serif;color:#e8ebef;opacity:.8}
+#dmR{font:600 11px Inter,sans-serif;color:#e8ebef;opacity:.55}#dmR:empty{display:none}
+.gstats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px}
+.gstats>div{display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 4px;border-radius:10px;background:rgba(255,255,255,.05);border:1.5px solid rgba(255,255,255,.08);min-width:0}
+.gstats span{font:600 10.5px Inter,sans-serif;text-transform:uppercase;letter-spacing:.06em;color:rgba(232,235,239,.62);text-align:center}
+.gstats b{font:400 14px Bungee,Inter,sans-serif;color:#ffd32a;white-space:nowrap}
+.gitem .grow{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap}
+.gitem .grow>button{flex:1 1 160px;min-height:44px;padding:10px 12px;font-size:13.5px}
+.gitem .grow .seg{flex:0 0 auto}.gitem .grow .seg button{min-height:38px;padding:8px 12px}
+.vcard:hover{background:rgba(255,255,255,.08)}
+#br{position:absolute;right:10px;bottom:6px;width:300px;height:220px}
+#gauge{width:300px;height:220px;display:block}
+#drops{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;display:none}
+.minirow{display:flex;justify-content:space-between;font-size:11px;opacity:.75;margin-top:6px}
+#bl{position:absolute;left:14px;bottom:12px;font-size:11px;opacity:.6}
+#lights{position:absolute;top:14%;left:50%;transform:translateX(-50%);display:flex;gap:14px;padding:14px 18px;background:rgba(10,10,12,.85);border-radius:16px}
+#lights div{width:44px;height:44px;border-radius:50%;background:#2a0c0c;box-shadow:inset 0 0 0 3px #111}
+#lights div.on{background:radial-gradient(circle at 40% 35%,#ff9a9a,#ff1a1a 45%,#a00);box-shadow:0 0 22px #ff2a2a}
+#mirrorFrame{position:fixed;display:none;border:4px solid #0b0c0f;border-radius:12px;pointer-events:none;z-index:2;box-shadow:0 4px 14px rgba(0,0,0,.4)}
+#toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:rgba(10,12,18,.85);padding:10px 16px;border-radius:12px;font-weight:600;font-size:14px;pointer-events:none;transition:opacity .3s;z-index:6;white-space:nowrap}
+#touch{position:fixed;inset:0;pointer-events:none;z-index:4;padding:max(10px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+#touch .tTop{position:absolute;top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;gap:8px;pointer-events:auto}
+#touch .tLeft{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(16px,env(safe-area-inset-bottom));display:flex;align-items:flex-end;gap:10px;pointer-events:auto}
+#touch .tRight{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));display:flex;gap:10px;align-items:flex-end;pointer-events:auto}
+.col{display:flex;flex-direction:column;gap:10px;align-items:center}
+.tb{width:70px;height:70px;border-radius:50%;background:rgba(14,16,22,.42);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border:2px solid rgba(255,255,255,.28);display:flex;align-items:center;justify-content:center;text-align:center;font:800 15px/1.05 Inter,sans-serif;color:#fff;touch-action:none;-webkit-tap-highlight-color:transparent;transition:background .08s,transform .08s;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.tb.xs{width:44px;height:44px;font-size:18px;border-width:1.5px}
+.tb.sm{width:54px;height:54px;font-size:13px}
+.tb.md{width:62px;height:62px;font-size:11px}
+.tb.pedal{width:86px;height:112px;border-radius:22px;font-size:16px;letter-spacing:.5px}
+.tb.pedal.gas{height:132px;background:rgba(34,197,94,.28);border-color:rgba(134,239,172,.55)}
+.tb.pedal.brk{height:86px;background:rgba(239,68,68,.25);border-color:rgba(252,165,165,.5)}
+.tb.on{background:rgba(255,211,42,.55)!important;transform:scale(.94)}
+.tb.tSvc{background:rgba(34,197,94,.6);width:auto;padding:0 14px;border-radius:22px;font-size:14px}
+.tb.tTow{background:rgba(239,68,68,.55)}
+#tSteer{position:relative;width:min(280px,36vw);height:96px;border-radius:48px;background:rgba(14,16,22,.38);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border:2px solid rgba(255,255,255,.25);touch-action:none;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+#tSteer .rail{position:absolute;left:50%;top:14px;bottom:14px;width:2px;margin-left:-1px;background:rgba(255,255,255,.25)}
+#tSteer .knob{position:absolute;top:8px;left:50%;width:78px;height:78px;margin-left:-39px;border-radius:50%;background:radial-gradient(circle at 40% 35%,rgba(255,255,255,.55),rgba(255,255,255,.18));border:2px solid rgba(255,255,255,.6);display:flex;align-items:center;justify-content:center;font:800 13px Inter;color:#fff;transition:transform .12s;pointer-events:none}
+#tSteer.drag .knob{transition:none}
+body.touch #freeInfo{display:none}
+#touch .tLeft{position:absolute}
+#tTilt{position:absolute;left:4px;top:-56px}
+#tTilt.on{background:rgba(59,130,246,.6)!important;transform:none}
+#tSteer.tilt{opacity:.45}
+#rotate{position:fixed;inset:0;z-index:20;background:#07090d;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font:700 18px Inter;color:#fff}
+#rotate div{font-size:56px}
+@media (orientation:portrait){ body.touch #rotate.need{display:flex!important} }
+@media (max-height:430px){ .tb.pedal{width:76px;height:96px} .tb.pedal.gas{height:112px} .tb.pedal.brk{height:74px} #tSteer{height:84px} #tSteer .knob{width:68px;height:68px;margin-left:-34px} .tb.sm{width:48px;height:48px} .tb.md{width:54px;height:54px} }
+body.touch #street{bottom:auto;top:104px;transform:scale(.75);transform-origin:top left} body.touch #wpInfo{top:150px} body.touch #hNet{display:none} body.touch #br{right:auto;left:57%;bottom:max(0px,env(safe-area-inset-bottom));transform:translateX(-50%) scale(.6);transform-origin:bottom center} body.touch #mini{transform:scale(.68);transform-origin:top right} body.touch #svcPrompt{bottom:auto;top:64px} body.touch #toast{bottom:auto;top:120px}
+/* responsive: HUD and panels scale with the window (set in JS: --ui for the HUD, --up for panels) */
+:root{--ui:1;--up:1}
+#tl,#mini,#street,#freeBar,#wallet,#wpInfo,#br,#bl{zoom:var(--ui)}
+#svcPrompt,#toast{zoom:var(--up)}
+.panel,#bigMap .side{zoom:var(--up)}
+.panel{max-height:calc(94vh / var(--up))}
+@media (max-height:700px){ .vcard span{display:none} .vcard{padding:7px 9px} }
+/* Menü: kaydırılan içerik + altta sabit düğme bölümü. Düğmeler içeriğin ÜSTÜNDE süzülmez; kaydırma alanı
+   düğmelerin başladığı yerde biter (güncelleme düğmesi çıkınca alan kendiliğinden kısalır) → hiçbir ayar
+   hiçbir ekran boyutunda düğmelerin arkasında kalmaz (H8). */
+#menu{display:flex;flex-direction:column;padding:0;overflow:hidden}
+#menu .mscroll{flex:1 1 auto;min-height:0;overflow:auto;padding:24px 24px 14px;overscroll-behavior:contain}
+#menu .btns{flex:0 0 auto;margin:0;padding:12px 24px 14px;border-top:1px solid rgba(255,255,255,.08);background:rgba(12,14,20,.5)}
+@media (min-width:640px) and (max-height:920px){
+  #menu{width:min(860px,94vw)}
+  #menu .mcols{display:grid;grid-template-columns:1.05fr 1fr;gap:0 22px;align-items:start}
+  #menu .mL>label:first-child,#menu .mR>div:first-child label{margin-top:0}
+}
+@media (min-width:640px) and (max-height:920px) and (max-width:1250px){ #menu{right:auto;left:50%;transform:translate(-50%,-50%)} }
+@media (max-width:480px){ #menu .cols2{grid-template-columns:1fr} }
+@media (max-width:360px){ #menu .cols{grid-template-columns:1fr} }
+@media (max-height:560px){ .panel{padding:14px 18px;border-radius:14px;max-height:calc(98vh / var(--up))} #menu h1{font-size:24px} #menu .sub{display:none} #menu label{margin:8px 0 4px} .seg button{padding:6px 4px} #menu input{padding:8px 10px} #menu .mscroll{padding:14px 18px 10px} #menu .btns{padding:8px 18px 10px;flex-direction:row;flex-wrap:wrap;gap:8px} #menu .btns>button{flex:1 1 0;padding:10px 12px} #menu #updMenu{flex-basis:100%} .vcard span{display:none} .sw{width:26px;height:26px} }
+#loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 40%,#1b2230,#07090d 70%);z-index:10}
+.ld{text-align:center;width:min(360px,80vw)}
+.ldt{font-family:Bungee,Inter,sans-serif;font-size:40px;background:linear-gradient(90deg,#ffd32a,#ff4757);-webkit-background-clip:text;background-clip:text;color:transparent}
+.ldt small{font-size:18px;vertical-align:top;margin-left:4px}
+.ldbar{height:6px;border-radius:4px;background:rgba(255,255,255,.1);overflow:hidden;margin:22px 0 12px}
+.ldbar div{height:100%;width:35%;border-radius:4px;background:linear-gradient(90deg,#ffd32a,#ff4757);animation:ld 1.2s ease-in-out infinite}
+@keyframes ld{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
+.ldm{font-size:13px;opacity:.65}
+#wallet{position:absolute;top:62px;left:12px;padding:7px 12px;border-radius:10px;background:rgba(8,10,14,.7);font:800 15px Inter,sans-serif;color:#9ee6a8;pointer-events:none}
+#wallet small{color:rgba(255,255,255,.55);font-weight:600;margin-left:6px}
+#wpInfo{position:absolute;top:98px;left:12px;padding:6px 11px;border-radius:10px;background:rgba(124,58,237,.85);font:700 13px Inter,sans-serif;color:#fff;pointer-events:none}
+#svcPrompt{position:absolute;left:50%;bottom:120px;transform:translateX(-50%);padding:12px 18px;border-radius:14px;background:rgba(8,10,14,.82);border:1px solid rgba(255,255,255,.15);font:600 15px Inter,sans-serif;color:#fff;text-align:center;min-width:280px;pointer-events:auto}
+#svcPrompt b{font-weight:800} #svcPrompt .bar{height:6px;border-radius:3px;background:rgba(255,255,255,.12);margin-top:8px;overflow:hidden} #svcPrompt .bar i{display:block;height:100%;background:#22c55e;width:0}
+#svcPrompt button{margin-top:8px;padding:8px 16px;font-size:14px}
+#bigMap{position:fixed;inset:0;background:rgba(5,7,11,.88);z-index:50;display:flex;gap:18px;padding:24px;box-sizing:border-box}
+#bigMap canvas{flex:1;min-width:0;height:100%;border-radius:14px;cursor:crosshair;background:#2c3a28}
+#bigMap .side{width:270px;display:flex;flex-direction:column;gap:8px;color:#fff;font:600 14px Inter,sans-serif;overflow-y:auto;overscroll-behavior:contain;min-height:0}
+#bmList{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px}
+#bigMap .side button{flex:none}
+@media (max-height:500px){ #bigMap{padding:10px;gap:10px} #bigMap .side p{display:none} #bigMap .side h3{font-size:16px} #bigMap .item{padding:7px 10px} #bigMap .side{width:240px} }
+#bigMap .side h3{margin:0 0 4px;font:800 20px Inter,sans-serif} #bigMap .side p{margin:0 0 6px;color:rgba(255,255,255,.6);font-size:12px}
+#bigMap .item{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.07);cursor:pointer;border:1px solid transparent}
+#bigMap .item:hover,#bigMap .item.on{border-color:#a78bfa;background:rgba(167,139,250,.18)} #bigMap .item .ic{font-size:20px} #bigMap .item small{display:block;color:rgba(255,255,255,.55);font-weight:500}
+#bigMap .close{margin-top:auto}
+/* dar VE uzun ekranda (dikey) alt alta; kısa yatay ekranda (telefon yatay, 640×360) harita ve liste yan yana kalır (H6) */
+@media (max-width:760px) and (min-height:501px){ #bigMap{flex-direction:column;padding:10px} #bigMap .side{width:auto;max-height:34vh} }
+@media (max-height:500px) and (max-width:760px){ #bigMap .side{width:200px} }
+</style>
+  <script type="module" crossorigin src="/nitro-sehir/app/index-DkpJIRkf.js"></script>
+  <link rel="stylesheet" crossorigin href="/nitro-sehir/app/fonts-BHotbGbY.css">
+  <link rel="modulepreload" crossorigin="" href="/nitro-sehir/app/main-BhGKJ6Bt.js">
+  <link rel="modulepreload" crossorigin="" href="/nitro-sehir/app/three-CYND1jzr.js">
+  <link rel="preload" as="image" href="/nitro-sehir/app/brick-CDZ-5MnE.jpg">
+  <link rel="preload" as="image" href="/nitro-sehir/app/brick_bump-CcFHomj6.jpg">
+  <link rel="preload" as="fetch" crossorigin="anonymous" href="/nitro-sehir/app/draco_decoder-Z1_iN-Ht.wasm">
+  <link rel="preload" as="fetch" crossorigin="anonymous" href="/nitro-sehir/app/draco_wasm_wrapper-fZCQGLGb.js">
+  <link rel="preload" as="fetch" crossorigin="anonymous" href="/nitro-sehir/app/ferrari-NAkcPosD.glb">
+  <link rel="preload" as="image" crossorigin="anonymous" href="/nitro-sehir/app/ferrari_ao-DcKhZ53d.png">
+  <link rel="preload" as="image" href="/nitro-sehir/app/grass-ZRnmaav-.jpg">
+</head>
+<body>
+<div id="glLost" class="panel hidden" style="text-align:center;z-index:9"><h1 style="font-size:24px">Grafik bağlantısı koptu</h1>
+  <div class="note" id="glLostMsg">Ekran kartı sürücüsü sıfırlandı. Oyun kaydedildi; devam etmek için yeniden yükle.</div>
+  <div class="btns"><button class="go" id="glLostBtn">Yeniden yükle</button></div></div>
+<div id="errBar" class="hidden"><span>⚠️ Bir hata oluştu: <span id="errMsg"></span> · Oyun devam edebilir; sorun sürerse kaydedip yenile.</span>
+  <button id="errReload">Kaydet ve yenile</button><button class="sec" id="errClose">Kapat</button></div>
+<div id="loading"><div class="ld"><div class="ldt">NİTRO ŞEHİR<small>3D</small></div><div class="ldbar"><div></div></div><div class="ldm">Şehir, araba ve gökyüzü yükleniyor…</div></div></div>
+
+<div id="hud" class="hidden">
+  <div id="tl" class="box">
+    <div class="trow">
+      <div><div class="hl">Tur</div><div class="hv" id="hLap">1/3</div></div>
+      <div><div class="hl">Sıra</div><div class="hv" id="hPos">1/1</div></div>
+      <div><div class="hl">Toplam</div><div class="hv" id="hTime">0:00.000</div></div>
+    </div>
+    <div class="trow laps">
+      <div><div class="hl">Bu tur</div><div class="hs" id="hCur">-</div></div>
+      <div><div class="hl">Son tur</div><div class="hs" id="hLast">-</div></div>
+      <div><div class="hl">En iyi</div><div class="hs" id="hBest">-</div></div>
+    </div>
+  </div>
+  <canvas id="mini" width="190" height="190"></canvas>
+  <div id="street" class="hidden"><div id="stName"></div><div id="stDist"></div></div>
+  <div id="freeBar" class="box hidden"><span id="freeInfo"></span><button class="sec" id="freeCopy">🔗 Davet</button><button class="sec hidden" id="freeGo">👋 Arkadaşına git (T)</button></div>
+  <div id="wallet" class="hidden">₺ 0</div><div id="driftMeter" class="hidden"><span class="dl">🔥 DRİFT <b>×1,5</b></span><span id="dmP">+₺0</span><span id="dmT">0.0 sn</span><span id="dmR"></span></div><div id="wpInfo" class="hidden"></div><div id="svcPrompt" class="hidden"></div>
+  <div id="br"><canvas id="gauge" width="300" height="220"></canvas></div>
+  <div id="bl"><span id="hNet"></span></div>
+  <div id="lights" class="hidden"><div></div><div></div><div></div><div></div><div></div></div>
+</div>
+<div id="mirrorFrame"></div>
+<canvas id="drops"></canvas>
+
+<div id="menu" class="panel">
+  <div class="mscroll">
+  <h1>NİTRO ŞEHİR<small>3D</small></h1>
+  <div class="sub">Şehirde serbest sürüş · pistte yarış · arkadaşınla online</div>
+  <div class="mcols"><div class="mL">
+  <label>Adın</label>
+  <input type="text" id="name" maxlength="14" placeholder="Pilot">
+  <label>Araç</label>
+  <div class="vgrid" id="vSel"></div>
+  <button class="sec" id="garageBtn" type="button">🔧 Garaj · Yükseltmeler</button>
+  <label>Araba rengi</label>
+  <div class="swatches" id="swatches"></div>
+  </div><div class="mR">
+  <div class="cols2">
+    <div><label>Harita</label><div class="seg" id="mSeg"><button data-v="city">🏙️ Şehir</button><button data-v="track">🏁 Pist</button></div></div>
+    <div><label>Saat</label><div class="seg" id="tSeg"><button data-v="day">Gündüz</button><button data-v="dusk">Akşam</button><button data-v="night">Gece</button></div></div>
+  </div>
+  <label>Hava</label>
+  <div class="seg" id="wSeg"><button data-v="clear">☀️ Açık</button><button data-v="rain">🌧️ Yağmurlu</button></div>
+  <label>Oda kodu</label>
+  <div class="row"><input type="text" id="code" maxlength="6" style="text-transform:uppercase;letter-spacing:6px;font:800 18px Inter,sans-serif"><button class="sec" id="newCode" title="Yeni kod">🎲</button></div>
+  <div class="cols">
+    <div><label>Grafik</label><div class="seg" id="qSeg"><button data-v="low">Düşük</button><button data-v="med">Orta</button><button data-v="high">Yüksek</button><button data-v="ultra" title="Yüksek + ortam gölgelendirmesi (güçlü ekran kartı ister)">Ultra</button></div></div>
+    <div><label>Trafik</label><div class="seg" id="trSeg"><button data-v="0">Yok</button><button data-v="1">Az</button><button data-v="2">Normal</button><button data-v="3">Yoğun</button></div></div>
+    <div><label>Vites</label><div class="seg" id="gSeg"><button data-v="auto">Oto</button><button data-v="manual">Manuel</button></div></div>
+    <div><label>Yardımlar</label><div class="seg" id="aSeg"><button data-v="on">Açık</button><button data-v="drift" title="Kayma kontrolü gevşek: arabayı yana yatırıp kaydırabilirsin">Drift</button><button data-v="off">Kapalı</button></div></div>
+  </div>
+  </div></div>
+  <div class="note" id="netNote">Bağlantı kontrol ediliyor…</div>
+  <details><summary>Kontroller</summary>
+    <div class="keys">
+      <span><kbd>W</kbd><kbd>↑</kbd></span><span>Gaz</span>
+      <span><kbd>S</kbd><kbd>↓</kbd></span><span>Fren · otomatikte durunca geri vites (manuelde Q ile R’ye tak, W ile geri git)</span>
+      <span><kbd>A</kbd><kbd>D</kbd></span><span>Direksiyon</span>
+      <span><kbd>Boşluk</kbd></span><span>El freni (drift) · <b>El freni + gaz</b>: devir kesiciye vurur, bırakınca kalkış</span>
+      <span><kbd>W</kbd>+<kbd>S</kbd></span><span>Gaz + fren aynı anda: patinaj (burnout)</span>
+      <span><kbd>Shift</kbd><kbd>N</kbd></span><span>Nitro</span>
+      <span><kbd>C</kbd></span><span>Kamera: takip · kokpit · kaput</span>
+      <span><kbd>Q</kbd><kbd>E</kbd></span><span>Vites düşür / yükselt (manuel)</span>
+      <span><kbd>H</kbd></span><span>Korna</span>
+      <span><kbd>L</kbd></span><span>Farlar</span>
+      <span><kbd>R</kbd></span><span>Yola geri dön</span>
+      <span><kbd>Esc</kbd></span><span>Duraklat / menü</span>
+      <span><kbd>M</kbd></span><span>Harita: benzinlik ⛽, şarj ⚡, tamirci 🔧, otoyol, sahil, dağ yolu, drift parkı · tıkla, rota çizilsin · tekerlekle yakınlaştır, sürükle</span>
+      <span><kbd>F</kbd></span><span>Benzinlikte yakıt al / şarj et · tamircide tamir ettir (dururken)</span>
+      <span><kbd>G</kbd></span><span>Yakıt bitince çekici çağır</span>
+      <span><kbd>K</kbd></span><span>Ses aç/kapa</span>
+      <span>🎮</span><span>Oyun kolu: sol çubuk, RT/LT, A el freni, B nitro, Y kamera, LB/RB vites</span>
+    </div>
+  </details>
+  <div class="note" style="font-size:10.5px;opacity:.5;margin-top:10px"><span id="vehCredit"></span><br>3D modeller: Ferrari 458 Italia – vicent091036 (three.js örnekleri) · Ferrari F40 – Black Snow · Tesla Model 3 ve Peugeot e-2008 – David_Holiday (Sketchfab, CC-BY-4.0) · Honda Civic Type R FK8 – CGTrader (ücretsiz) · Porsche 911 GT3 ve Suzuki GSX-R 750 – oyuncunun gönderdiği modeller · Gökyüzü: Poly Haven (CC0)</div>
+  </div>
+  <div class="btns">
+    <button class="upd updBtn hidden" id="updMenu">🔄 Yeni sürüm hazır · Yenile</button>
+    <button class="go" id="joinBtn" disabled>Odaya Gir</button>
+    <button class="sec" id="soloBtn">Tek Başına Antrenman</button>
+  </div>
+</div>
+
+<div id="garage" class="panel hidden">
+  <h1 style="font-size:30px">🔧 GARAJ</h1>
+  <div class="sub"><span id="gCar"></span> · <b id="gMoney"></b></div>
+  <div class="gstats"><div><span>Toplam yol</span><b id="gsKm">0 km</b></div><div><span>En yüksek hız</span><b id="gsHiz">0 km/s</b></div><div><span>En iyi drift</span><b id="gsDrift">₺0</b></div></div>
+  <div class="glist" id="gList"></div>
+  <div class="note">Yükseltmeler şehirde çalışır. Pist yarışlarında herkes eşittir, orada kapalıdır.</div>
+  <div class="btns"><button class="sec" id="garageClose" type="button">Menüye Dön</button></div>
+</div>
+
+<div id="lobby" class="panel hidden">
+  <div class="sub" style="margin:0">Oda kodu — arkadaşına söyle</div>
+  <div class="code" id="lobbyCode">----</div>
+  <ul class="plist" id="plist"></ul>
+  <div class="btns">
+    <button class="go" id="readyBtn">Hazırım</button>
+    <button class="sec" id="copyBtn">🔗 Davet linkini kopyala</button>
+    <button class="sec" id="leaveBtn">Odadan Çık</button>
+  </div>
+  <div class="note" id="lobbyNote">En az 2 oyuncu hazır olunca yarış başlar.</div>
+</div>
+
+<div id="results" class="panel hidden">
+  <h1 style="font-size:30px">🏁 BİTTİ!</h1>
+  <div class="sub" id="resSub"></div>
+  <ul class="plist" id="rlist"></ul>
+  <div class="btns">
+    <button class="go" id="againBtn">Lobiye Dön</button>
+    <button class="sec" id="menuBtn">Ana Menü</button>
+  </div>
+</div>
+
+<div id="pause" class="panel hidden">
+  <h1 style="font-size:30px">DURAKLATILDI</h1>
+  <button class="upd updBtn hidden" id="updPause" style="width:100%;margin-top:12px">🔄 Yeni sürüm hazır · Kaydet ve yenile</button>
+  <label>Kamera</label>
+  <div class="seg" id="pCam"><button data-v="0">Takip</button><button data-v="1">Kokpit</button><button data-v="2">Kaput</button></div>
+  <div class="cols2">
+    <div><label>Saat</label><div class="seg" id="pTime"><button data-v="day">Gündüz</button><button data-v="dusk">Akşam</button><button data-v="night">Gece</button></div></div>
+    <div><label>Hava</label><div class="seg" id="pWx"><button data-v="clear">Açık</button><button data-v="rain">Yağmurlu</button></div></div>
+  </div>
+  <div class="cols2">
+    <div><label>Vites</label><div class="seg" id="pGear"><button data-v="auto">Oto</button><button data-v="manual">Manuel</button></div></div>
+    <div><label>Ses</label><div class="seg" id="pSnd"><button data-v="on">Açık</button><button data-v="off">Kapalı</button></div></div>
+  </div>
+  <div><label>Trafik</label><div class="seg" id="pTraf"><button data-v="0">Yok</button><button data-v="1">Az</button><button data-v="2">Normal</button><button data-v="3">Yoğun</button></div></div>
+  <div class="btns"><button class="go" id="resumeBtn">Devam Et</button><button class="sec hidden" id="pauseGarageBtn">🔧 Garaj · Yükseltmeler</button><button class="sec" id="respawnBtn">Yola Geri Dön</button><button class="sec" id="pauseMenuBtn">Ana Menü</button></div>
+  <div class="note" id="pauseNote">Esc ile devam edebilirsin.</div>
+</div>
+<div id="toast" style="opacity:0"></div>
+<div id="bigMap" class="hidden"><canvas id="bigMapC"></canvas><div class="side"><h3>🗺️ Harita</h3><p>Bir yere tıkla ya da listeden seç: rota çizilir. Kapatmak için M veya Esc.</p><div id="bmList"></div><button class="go hidden" id="bmTp">🚀 Oraya ışınlan</button><button class="sec" id="bmClear">Rotayı kaldır</button><button class="close" id="bmClose">Kapat (M)</button></div></div>
+
+<div id="touch" class="hidden">
+  <div class="tTop">
+    <div class="tb xs" data-e="Escape" title="Duraklat">⏸</div>
+    <div class="tb xs" data-e="KeyC">🎥</div>
+    <div class="tb xs" data-e="KeyM">🗺️</div>
+    <div class="tb xs" data-e="KeyL">💡</div>
+    <div class="tb xs" data-e="KeyR">↺</div>
+    <div class="tb xs tSvc hidden" data-e="KeyF" id="tSvc">F</div>
+    <div class="tb xs tTow hidden" data-e="KeyG" id="tTow">🚚</div>
+  </div>
+  <div class="tLeft">
+    <div id="tSteer"><div class="rail"></div><div class="knob" id="tKnob"><svg viewBox="0 0 48 48" width="46" height="46"><circle cx="24" cy="24" r="19" fill="none" stroke="#fff" stroke-width="4.5"/><circle cx="24" cy="26" r="5" fill="#fff"/><path d="M6 22 Q24 16 42 22 M24 31 V43" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round"/></svg></div></div>
+    <div class="tb xs" id="tTilt" title="Eğerek sür">📱</div>
+  </div>
+  <div class="tRight">
+    <div class="col"><div class="tb sm hidden" data-k="up" id="tUp">+</div><div class="tb sm hidden" data-k="dn" id="tDn">−</div></div>
+    <div class="col"><div class="tb sm" data-k="horn">📯</div><div class="tb sm" data-k="nitro">N₂O</div><div class="tb md" data-k="hand">EL<br>FRENİ</div></div>
+    <div class="col"><div class="tb pedal gas" data-k="gas">GAZ</div><div class="tb pedal brk" data-k="down">FREN</div></div>
+  </div>
+</div>
+<div id="rotate" class="hidden"><div>📱↻</div><p>Telefonu yatay çevir</p></div>
+
+</body>
+</html>
