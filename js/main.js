@@ -1132,7 +1132,7 @@ function setWaypoint(t){ waypoint=t?{...t,route:null}:null; if(waypoint) routeFr
 let bigMapOpen=false, bmOpenT=0, bmDown=false; const bmC=$('bigMapC'), bmG=bmC.getContext('2d'); let bmView=null;
 function toggleBigMap(on=!bigMapOpen){ if(on&&(W.kind!=='city'||!(mode==='free'))){ toast('Harita serbest sürüşte açılır',1500); return; }
   bigMapOpen=on; $('bigMap').classList.toggle('hidden',!on); if(on){ bmOpenT=performance.now(); bmDown=false; bmZ.cx=phys.x; bmZ.cy=phys.y; bmZ.z=inCityArea(phys.x,phys.y)?2.6:2.0; buildBmList(); drawBigMap(); } }
-function buildBmList(){ const box=$('bmList'); box.innerHTML=''; const items=[...W.services].sort((a,b)=>Math.hypot(a.x-phys.x,a.y-phys.y)-Math.hypot(b.x-phys.x,b.y-phys.y));
+function buildBmList(){ const box=$('bmList'); box.innerHTML=''; $('bmTp').classList.toggle('hidden',!waypoint); if(waypoint) $('bmTp').textContent='🚀 Işınlan: '+waypoint.name.split(' · ')[0]; const items=[...W.services].sort((a,b)=>Math.hypot(a.x-phys.x,a.y-phys.y)-Math.hypot(b.x-phys.x,b.y-phys.y));
   for(const s of items){ const st=SERVICE_STYLE[s.kind]; const d=Math.hypot(s.x-phys.x,s.y-phys.y); const el=document.createElement('div'); el.className='item'+(waypoint&&waypoint.name===s.name?' on':'');
     el.innerHTML=`<span class="ic">${st.icon}</span><span>${s.name}<small>${st.label} · ${d>1000?(d/1000).toFixed(1)+' km':Math.round(d)+' m'}</small></span>`; el.onclick=()=>{ setWaypoint({x:s.x,y:s.y,name:s.name}); bmZ.cx=(s.x+phys.x)/2; bmZ.cy=(s.y+phys.y)/2; buildBmList(); drawBigMap(); }; box.appendChild(el); } }
 const bmZ={z:2.6,cx:null,cy:null};
@@ -1163,6 +1163,11 @@ setInterval(()=>{ if(bigMapOpen) drawBigMap(); },250);
   let best=null, bd=22*bmView.dpr/bmView.sc; for(const s of W.services){ const d=Math.hypot(s.x-wx,s.y-wy); if(d<bd){ bd=d; best=s; } }
   if(best) setWaypoint({x:best.x,y:best.y,name:best.name}); else if(inCityArea(wx,wy)){ const l=nearestLane(wx,wy); setWaypoint({x:l.x,y:l.y,name:streetName(l.x,l.y)}); } else { const pn=placeName(wx,wy).name; setWaypoint({x:wx,y:wy,name:pn==='Kırsal alan'?'İşaretli nokta':pn}); }
   buildBmList(); drawBigMap(); }); }
+// haritada seçilen yere ışınlanma: servislerde kapının önüne, başka yerlerde en yakın yol şeridine
+function teleportTo(wp){ if(!wp||mode!=='free'||W.kind!=='city') return;
+  const s=W.services.find(q=>q.name===wp.name&&q.rect); const sp=s?{x:s.x,y:s.y,a:s.a??-Math.PI/2}:inCityArea(wp.x,wp.y)?nearestLane(wp.x,wp.y):nearestRoadSpot(wp.x,wp.y);
+  phys.reset(sp.x,sp.y,sp.a); respawnCool=1.5; skids.clear(); const name=wp.name; setWaypoint(null); toggleBigMap(false); toast('🚀 Işınlandın: '+name,2200); }
+$('bmTp').onclick=()=>teleportTo(waypoint);
 $('bmClose').onclick=()=>toggleBigMap(false); $('bmClear').onclick=()=>{ setWaypoint(null); buildBmList(); drawBigMap(); };
 
 // traffic horns: positional volume, a different pitch per car, short double toots for impatience

@@ -135,3 +135,4 @@ Not: `npm run dev` artık http://localhost:5173/ adresinde açılır (eskiden /t
 | 21.6 | Kayıt: araç başına `veh.<araç>.gb` | 33,3 kaydedildi → geri yüklendi |
 | 21.7 | Pist yarışında şanzıman hasar almaz, yarış başında 0 | pist: %0, şehir: %77 |
 | 21.8 | Egzoz sesi: susturucu bası, tam gazda sert boru sesi, gaz kesince çıtırtı/patlama (dizel hariç), patlamada alçak "güm", yol/duvar yansıması, kokpit kamerasında boğuk ses | sayfa hatasız; ses kulakla denenmedi |
+| 21.9 | Haritada "🚀 Işınlan" düğmesi: hedef seçiliyken görünür; servislerde kapı önüne, diğer yerlerde en yakın yol şeridine | Nitro Otobanı → (364, 2008) şeritte, harita kapandı; tamirci → servis alanının içinde |
